@@ -1,3 +1,4 @@
+
 import { api } from '../api/client'
 import type { User } from '../types'
 
@@ -29,7 +30,7 @@ export const authService = {
       const stored = sessionStorage.getItem('dataforge.mockUser')
       return stored ? mapUser(JSON.parse(stored)) : null
     }
-    // ASSUMED / unconfirmed: backend session restoration endpoint.
+
     try {
       const response = await api.get<AuthUserResponse>('/auth/me')
       return mapUser(response.data)
@@ -44,16 +45,24 @@ export const authService = {
 
   async loginWithGoogle(returnTo: string): Promise<void> {
     if (mockMode) {
-      const mockUser: AuthUserResponse = { id: 'dev-user', name: 'Development User', email: 'developer@dataforge.local', avatarUrl: undefined }
+      const mockUser: AuthUserResponse = {
+        id: 'dev-user',
+        name: 'Development User',
+        email: 'developer@dataforge.local',
+      }
+
       sessionStorage.setItem('dataforge.mockUser', JSON.stringify(mockUser))
       window.location.assign(`/auth/callback?mock=true&returnTo=${encodeURIComponent(returnTo)}`)
       return
     }
-    if (!googleOAuthEnabled) throw new Error('Google sign-in is not configured. Set VITE_GOOGLE_OAUTH_ENABLED=true and connect the backend OAuth endpoint.')
 
-    // ASSUMED / unconfirmed: backend starts Google OAuth and returns the browser to /auth/callback.
-    const oauthUrl = new URL('/auth/google', api.defaults.baseURL)
-    oauthUrl.searchParams.set('returnTo', `/auth/callback?returnTo=${encodeURIComponent(returnTo)}`)
+    if (!googleOAuthEnabled) {
+      throw new Error('Google sign-in is not configured.')
+    }
+
+    const baseURL = api.defaults.baseURL ?? 'http://localhost:5000/api/v1'
+    const oauthUrl = new URL(`${baseURL.replace(/\/+$/, '')}/auth/google/login`)
+
     window.location.assign(oauthUrl.toString())
   },
 
@@ -63,15 +72,15 @@ export const authService = {
       if (!stored) throw new Error('Mock authentication session was not created.')
       return mapUser(JSON.parse(stored))
     }
-    // ASSUMED / unconfirmed: backend establishes an httpOnly cookie before redirecting here.
+
     const response = await api.get<AuthUserResponse>('/auth/me')
     return mapUser(response.data)
   },
 
   async logout(): Promise<void> {
     sessionStorage.removeItem('dataforge.mockUser')
+
     if (!mockMode) {
-      // ASSUMED / unconfirmed: backend clears the authentication cookie.
       await api.post('/auth/logout')
     }
   },
