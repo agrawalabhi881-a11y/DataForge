@@ -1,0 +1,19 @@
+@import "tailwindcss";
+@theme {
+  --font-sans: "Geist", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, monospace;
+  --color-canvas: #f7f5f0;
+  --color-surface: #fffefb;
+  --color-line: #e5e2da;
+  --color-ink: #1c1d1a;
+  --color-muted: #6b6d66;
+  --color-charcoal: #16181a;
+  --color-charcoal-2: #212427;
+  --color-lime: #b6f23c;
+  --color-emerald: #0f9d6b;
+  --color-warn: #c47f0a;
+  --color-danger: #c4412f;
+}
+html,body,#root{height:100%}
+body{background:var(--color-canvas);color:var(--color-ink);font-family:var(--font-sans);font-size:14px;-webkit-font-smoothing:antialiased}
+:focus-visible{outline:2px solid var(--color-emerald);outline-offset:2px}
