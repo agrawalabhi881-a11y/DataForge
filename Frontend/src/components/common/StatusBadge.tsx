@@ -1,7 +1,11 @@
+﻿import type { JobStatus } from '../../types'
 
-import type { JobStatus } from '../../types'
-
-type BadgeStatus = JobStatus | 'active' | 'archived'
+type BadgeStatus =
+  | JobStatus
+  | 'active'
+  | 'archived'
+  | 'processing'
+  | 'cancelled'
 
 export default function StatusBadge({ status }: { status: BadgeStatus }) {
   const styles: Record<BadgeStatus, string> = {
@@ -11,12 +15,12 @@ export default function StatusBadge({ status }: { status: BadgeStatus }) {
     failed: 'bg-red-50 text-red-700',
     active: 'bg-emerald-50 text-emerald-700',
     archived: 'bg-gray-100 text-gray-600',
+    processing: 'bg-blue-50 text-blue-700',
+    cancelled: 'bg-gray-100 text-gray-600',
   }
 
   return (
-    <span
-      className={`inline-flex rounded-full px-2 py-1 text-xs font-medium ${styles[status]}`}
-    >
+    <span className={`inline-flex rounded-full px-2 py-1 text-xs font-medium ${styles[status]}`}>
       {status.charAt(0).toUpperCase() + status.slice(1)}
     </span>
   )
