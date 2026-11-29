@@ -11,6 +11,7 @@ import CreateDataset from '../pages/CreateDataset'
 import DataDiscovery from '../pages/DataDiscovery'
 import Pipelines from '../pages/Pipelines'
 import Datasets from '../pages/Datasets'
+import DatasetDetails from '../pages/DatasetDetails'
 import Quality from '../pages/Quality'
 import Exports from '../pages/Exports'
 import Settings from '../pages/Settings'
@@ -32,6 +33,7 @@ export default function AppRoutes() {
         <Route path="/discovery" element={<DataDiscovery />} />
         <Route path="/pipelines" element={<Pipelines />} />
         <Route path="/datasets" element={<Datasets />} />
+        <Route path="/datasets/:datasetId" element={<DatasetDetails />} />
         <Route path="/quality" element={<Quality />} />
         <Route path="/exports" element={<Exports />} />
         <Route path="/settings" element={<Settings />} />
