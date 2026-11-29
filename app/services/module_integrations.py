@@ -278,6 +278,7 @@ def process_and_assess(request, acquired):
         "dataframe": frame,
         "assessment": assessment,
         "quality_report": quality,
+        "validity_rules": validity_rules,
         "processing": {"steps": processed.steps, "warnings": processed.warnings, "metadata": processed.metadata},
         "source_files": source_files,
         "warnings": warnings,
@@ -316,3 +317,31 @@ def persist_source(db, request, candidate):
         db.add(source)
         db.flush()
     return source
+
+
+def assess_output_quality(request, dataframe, validity_rules):
+    """Recompute the report for the exact rows written to the final artifact."""
+    from data_engineering.services.quality_service import assess_dataset_quality
+
+    report = assess_dataset_quality(
+        dataframe,
+        dataset_id=f"request-{request.id}",
+        domain=request.domain,
+        required_columns=list(request.required_features),
+        required_features=list(request.required_features),
+        report_options={"validity_rules": dict(validity_rules or {})},
+    ).report
+    metrics = report.get("metrics", {})
+    if not validity_rules and "validity" in metrics:
+        metrics["validity"]["score"] = None
+    if not (metrics.get("consistency") or {}).get("checked_values") and "consistency" in metrics:
+        metrics["consistency"]["score"] = None
+    measured_scores = [
+        item["score"] for item in metrics.values()
+        if isinstance(item, dict) and item.get("score") is not None
+    ]
+    report["overall_score"] = (
+        round(sum(measured_scores) / len(measured_scores), 2)
+        if measured_scores else None
+    )
+    return report

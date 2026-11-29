@@ -221,7 +221,12 @@ def _execute(db: Session, request: DatasetRequest) -> None:
         has_real = output_frame is not None and not output_frame.empty
         source_type = "real" if has_real else "synthetic"
         actual_count = len(output_frame) if has_real else 0
-        report = processed["quality_report"] or {}
+        report = (
+            module_integrations.assess_output_quality(
+                request, output_frame, processed.get("validity_rules", {})
+            )
+            if has_real else {}
+        )
         quality_status = "pending"
         if has_real and report.get("quality_status") == "validated" and generate_count == 0:
             quality_status = "validated"
@@ -268,7 +273,10 @@ def _execute(db: Session, request: DatasetRequest) -> None:
             validity_score=_score(report, "validity"),
             uniqueness_score=_score(report, "uniqueness"),
             consistency_score=_score(report, "consistency"),
-            class_distribution=assessment.label_counts,
+            class_distribution=(
+                {str(k): int(v) for k, v in output_frame["label"].value_counts(dropna=True).items()}
+                if has_real and "label" in output_frame else {}
+            ),
             validation_results={
                 "mock": False,
                 "quality_report": report,
