@@ -76,11 +76,11 @@ export interface CreateRequest {
   output_format: DatasetRequest['output_format']
 }
 
-export const listDatasets = async () =>
-  (await api.get<Dataset[]>('/datasets', { params: { limit: 100 } })).data
+export const listDatasets = async (projectId?: number) =>
+  (await api.get<Dataset[]>('/datasets', { params: { limit: 100, project_id: projectId } })).data
 
-export const listRequests = async () =>
-  (await api.get<DatasetRequest[]>('/requests', { params: { limit: 100 } })).data
+export const listRequests = async (projectId?: number) =>
+  (await api.get<DatasetRequest[]>('/requests', { params: { limit: 100, project_id: projectId } })).data
 
 export const createDatasetRequest = async (body: CreateRequest) =>
   (await api.post<DatasetRequest>('/requests', body)).data
