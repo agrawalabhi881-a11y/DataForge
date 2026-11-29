@@ -41,6 +41,7 @@ from data_engineering.loaders.zip_loader import (
 
 SUPPORTED_FORMATS = {
     ".csv",
+    ".tsv",
     ".json",
     ".jsonl",
     ".parquet",
@@ -148,7 +149,7 @@ def load_dataset(
         )
 
     if columns is not None and extension not in {
-        ".csv", ".parquet", ".xlsx", ".xlsm"
+        ".csv", ".tsv", ".parquet", ".xlsx", ".xlsm"
     }:
         raise ValueError(
             "Column selection is not supported for this format."
@@ -167,8 +168,20 @@ def load_dataset(
             dataframe = load_csv(path)
         else:
             dataframe = load_csv(path, usecols=columns)
-
         metadata = extract_csv_metadata(dataframe, path)
+
+    elif extension == ".tsv":
+        dataframe = pd.read_csv(path, sep="\\t", usecols=columns)
+        metadata = {
+            "file_name": path.name,
+            "file_format": "tsv",
+            "file_size_bytes": path.stat().st_size,
+            "record_count": int(len(dataframe)),
+            "column_count": int(len(dataframe.columns)),
+            "columns": dataframe.columns.tolist(),
+            "data_types": {str(k): str(v) for k, v in dataframe.dtypes.items()},
+            "missing_values": {str(k): int(v) for k, v in dataframe.isna().sum().items()},
+        }
 
     elif extension in {".json", ".jsonl"}:
         dataframe = load_json(path)
