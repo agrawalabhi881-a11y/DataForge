@@ -243,6 +243,14 @@ def process_and_assess(request, acquired):
         metrics["validity"]["score"] = None
     if not (metrics.get("consistency") or {}).get("checked_values") and "consistency" in metrics:
         metrics["consistency"]["score"] = None
+    measured_scores = [
+        item["score"] for item in metrics.values()
+        if isinstance(item, dict) and item.get("score") is not None
+    ]
+    quality["overall_score"] = (
+        round(sum(measured_scores) / len(measured_scores), 2)
+        if measured_scores else None
+    )
     def score(name):
         metric = metrics.get(name) or {}
         if name == "validity" and not validity_rules:
