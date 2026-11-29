@@ -1,21 +1,38 @@
+import { useEffect, useState } from 'react'
 import { ShieldCheck } from 'lucide-react'
 import PageHeader from '../components/common/PageHeader'
-import type { QualityReport } from '../types'
+import { listDatasets, getQualityReport, type Dataset, type QualityReport } from '../services/dataService'
 
-const reports: QualityReport[] = [
-  { id:'QR-221', datasetName:'Phishing URLs — v2', completeness:96, validity:94, uniqueness:91, consistency:97, score:94 },
-  { id:'QR-218', datasetName:'Lateral Movement Events', completeness:99, validity:98, uniqueness:89, consistency:96, score:96 },
-  { id:'QR-205', datasetName:'Secure Code Baseline', completeness:82, validity:88, uniqueness:93, consistency:84, score:87 },
-]
-
-function Metric({label,value}:{label:string,value:number}) { return <div><div className="mb-1 flex justify-between text-xs"><span className="text-muted">{label}</span><span className="font-mono">{value}%</span></div><div className="h-1.5 rounded-full bg-line"><div className="h-full rounded-full bg-emerald" style={{width:`${value}%`}} /></div></div> }
-
+type Row = { dataset: Dataset; report: QualityReport | null }
+function Metric({label,value}:{label:string,value:number|null}) {
+  const score = value === null ? null : Math.round(value * 100)
+  return <div><div className="mb-1 flex justify-between text-xs"><span className="text-muted">{label}</span><span className="font-mono">{score === null ? '—' : `${score}%`}</span></div><div className="h-1.5 rounded-full bg-line"><div className="h-full rounded-full bg-emerald" style={{width:`${score ?? 0}%`}} /></div></div>
+}
 export default function Quality() {
-  return <><PageHeader title="Quality Reports" description="Review completeness, validity, uniqueness, consistency, and overall readiness." />
-    <div className="grid gap-4 lg:grid-cols-2 xl:grid-cols-3">{reports.map(report => <article key={report.id} className="rounded-md border border-line bg-surface p-5">
-      <div className="flex items-start justify-between"><div className="grid size-9 place-items-center rounded bg-canvas"><ShieldCheck className="size-5 text-emerald" /></div><div className="text-right"><div className="font-mono text-2xl font-semibold">{report.score}</div><div className="text-xs text-muted">quality score</div></div></div>
-      <h2 className="mt-4 font-semibold">{report.datasetName}</h2><p className="mt-1 font-mono text-xs text-muted">{report.id}</p>
-      <div className="mt-5 space-y-3"><Metric label="Completeness" value={report.completeness}/><Metric label="Validity" value={report.validity}/><Metric label="Uniqueness" value={report.uniqueness}/><Metric label="Consistency" value={report.consistency}/></div>
-    </article>)}</div>
+  const [rows,setRows] = useState<Row[]>([])
+  const [loading,setLoading] = useState(true)
+  const [error,setError] = useState('')
+  async function load() {
+    try {
+      setError('')
+      const datasets = await listDatasets()
+      const reports = await Promise.all(datasets.map(async dataset => {
+        try { return await getQualityReport(dataset.id) } catch { return null }
+      }))
+      setRows(datasets.map((dataset,index) => ({dataset,report:reports[index]})))
+    } catch { setError('Unable to load quality reports.') }
+    finally { setLoading(false) }
+  }
+  useEffect(() => { void load() }, [])
+  return <>
+    <PageHeader title="Quality Reports" description="Review quality metrics returned by the backend for each dataset." />
+    {loading ? <p className="py-8 text-center text-sm text-muted">Loading quality reports...</p>
+      : error ? <div role="alert" className="rounded border border-danger/30 p-4 text-sm">{error}<button onClick={() => {setLoading(true);void load()}} className="ml-2 underline">Retry</button></div>
+      : rows.length === 0 ? <div className="rounded-md border border-line bg-surface p-10 text-center"><h2 className="font-semibold">No quality reports</h2><p className="mt-2 text-sm text-muted">Reports will appear after datasets have been created and assessed.</p></div>
+      : <div className="grid gap-4 lg:grid-cols-2 xl:grid-cols-3">{rows.map(({dataset,report}) => <article key={dataset.id} className="rounded-md border border-line bg-surface p-5">
+        <div className="flex items-start justify-between"><div className="grid size-9 place-items-center rounded bg-canvas"><ShieldCheck className="size-5 text-emerald" /></div><span className="rounded bg-canvas px-2 py-1 text-xs">{report ? 'Report available' : 'No report'}</span></div>
+        <h2 className="mt-4 font-semibold">{dataset.name}</h2><p className="mt-1 text-xs text-muted">{dataset.dataset_code ?? `Dataset #${dataset.id}`}</p>
+        {report ? <div className="mt-5 space-y-3"><Metric label="Completeness" value={report.completeness_score}/><Metric label="Validity" value={report.validity_score}/><Metric label="Uniqueness" value={report.uniqueness_score}/><Metric label="Consistency" value={report.consistency_score}/>{report.warnings.length > 0 && <div className="border-t border-line pt-3"><p className="text-xs font-medium">Warnings</p><ul className="mt-1 list-disc pl-4 text-xs text-muted">{report.warnings.map((warning,i)=><li key={i}>{warning}</li>)}</ul></div>}</div> : <p className="mt-5 text-sm text-muted">No quality report is stored for this dataset yet.</p>}
+      </article>)}</div>}
   </>
 }
