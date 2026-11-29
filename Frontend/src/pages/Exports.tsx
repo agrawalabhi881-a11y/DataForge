@@ -23,6 +23,9 @@ export default function Exports() {
     } catch { setError('Unable to load exports.') }
     finally { setLoading(false) }
   }
+  useEffect(() => {
+    void load()
+  }, [])
   async function create(datasetId:number,format:typeof formats[number]) {
     try { setBusy(datasetId); await createDatasetExport(datasetId,format); await load() }
     catch { setError('Export could not be created. Only validated datasets can be exported.') }
