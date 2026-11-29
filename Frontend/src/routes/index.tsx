@@ -6,6 +6,7 @@ import Login from '../pages/Login'
 import AuthCallback from '../pages/AuthCallback'
 import Dashboard from '../pages/Dashboard'
 import Projects from '../pages/Projects'
+import ProjectDetails from '../pages/ProjectDetails'
 import CreateDataset from '../pages/CreateDataset'
 import DataDiscovery from '../pages/DataDiscovery'
 import Pipelines from '../pages/Pipelines'
@@ -26,6 +27,7 @@ export default function AppRoutes() {
         <Route index element={<Navigate to="/dashboard" replace />} />
         <Route path="/dashboard" element={<Dashboard />} />
         <Route path="/projects" element={<Projects />} />
+        <Route path="/projects/:projectId" element={<ProjectDetails />} />
         <Route path="/create-dataset" element={<CreateDataset />} />
         <Route path="/discovery" element={<DataDiscovery />} />
         <Route path="/pipelines" element={<Pipelines />} />
