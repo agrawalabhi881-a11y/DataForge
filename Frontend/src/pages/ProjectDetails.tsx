@@ -22,14 +22,14 @@ export default function ProjectDetails() {
     }
     try {
       setError('')
-      const [projectData, allDatasets, allRequests] = await Promise.all([
+      const [projectData, projectDatasets, projectRequests] = await Promise.all([
         getProject(id),
-        listDatasets(),
-        listRequests(),
+        listDatasets(id),
+        listRequests(id),
       ])
       setProject(projectData)
-      setDatasets(allDatasets.filter(dataset => dataset.project_id === id))
-      setRequests(allRequests.filter(request => request.project_id === id))
+      setDatasets(projectDatasets)
+      setRequests(projectRequests)
     } catch {
       setError('Unable to load this project workspace. Check your access and try again.')
     } finally {
