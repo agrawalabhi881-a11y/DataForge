@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { Search } from 'lucide-react'
 import PageHeader from '../components/common/PageHeader'
 import { listDatasets, type Dataset } from '../services/dataService'
@@ -7,9 +8,10 @@ import { getProjects, type Project } from '../services/projectService'
 const controlClass = 'h-10 rounded border border-line bg-surface px-3 text-sm'
 
 export default function Datasets() {
+  const [searchParams] = useSearchParams()
   const [items, setItems] = useState<Dataset[]>([])
   const [projects, setProjects] = useState<Project[]>([])
-  const [query, setQuery] = useState('')
+  const [query, setQuery] = useState(() => searchParams.get('search') ?? '')
   const [domain, setDomain] = useState('all')
   const [status, setStatus] = useState('all')
   const [sourceType, setSourceType] = useState('all')
@@ -30,6 +32,7 @@ export default function Datasets() {
   }
 
   useEffect(() => { void load() }, [])
+  useEffect(() => { setQuery(searchParams.get('search') ?? '') }, [searchParams])
 
   const projectNames = useMemo(
     () => new Map(projects.map(project => [project.id, project.name])),
