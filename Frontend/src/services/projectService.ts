@@ -26,3 +26,12 @@ export async function createProject(
   const response = await api.post<Project>('/projects', input)
   return response.data
 }
+
+export async function getProject(id: number): Promise<Project> {
+  const response = await api.get<Project>(`/projects/${id}`)
+  return response.data
+}
+
+export async function deleteProject(id: number): Promise<void> {
+  await api.delete(`/projects/${id}`)
+}
