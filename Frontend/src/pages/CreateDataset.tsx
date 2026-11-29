@@ -1,35 +1,65 @@
-import { useState } from 'react'
-import type { FormEvent } from 'react'
+import { useEffect, useState } from 'react'
 import { Check, Database, WandSparkles } from 'lucide-react'
 import PageHeader from '../components/common/PageHeader'
-import type { DataDomain, Strategy } from '../types'
+import { getProjects, type Project } from '../services/projectService'
+import { createDatasetRequest, runDatasetRequest, type DatasetRequest, type Domain } from '../services/dataService'
 
-const domains: DataDomain[] = ['Phishing URLs', 'Attack Logs', 'Vulnerable Code', 'User Behavior']
-
+const domains: {label:string;value:Domain}[] = [
+  {label:'Phishing URLs',value:'phishing'},
+  {label:'Attack Logs',value:'attack_logs'},
+  {label:'Vulnerable Code',value:'vulnerable_code'},
+  {label:'User Behavior',value:'user_behavior'},
+]
 export default function CreateDataset() {
-  const [domain, setDomain] = useState<DataDomain>('Phishing URLs')
-  const [name, setName] = useState('')
-  const [count, setCount] = useState(50000)
-  const [strategy, setStrategy] = useState<Strategy>('real-synthetic')
-  const [submitted, setSubmitted] = useState(false)
-
-  const submit = (event: FormEvent) => { event.preventDefault(); setSubmitted(true) }
-
+  const [projects,setProjects] = useState<Project[]>([])
+  const [projectId,setProjectId] = useState('')
+  const [domain,setDomain] = useState<Domain>('phishing')
+  const [count,setCount] = useState(50000)
+  const [requirements,setRequirements] = useState('')
+  const [features,setFeatures] = useState('')
+  const [labels,setLabels] = useState('')
+  const [format,setFormat] = useState<'csv'|'json'|'jsonl'|'parquet'|'xlsx'>('csv')
+  const [created,setCreated] = useState<DatasetRequest|null>(null)
+  const [loading,setLoading] = useState(true)
+  const [saving,setSaving] = useState(false)
+  const [error,setError] = useState('')
+  useEffect(()=>{getProjects().then(items=>{setProjects(items);if(items.length)setProjectId(String(items[0].id))}).catch(()=>setError('Unable to load projects. Create a project first.')).finally(()=>setLoading(false))},[])
+  async function submit(event:React.FormEvent) {
+    event.preventDefault()
+    if(!projectId || !requirements.trim() || saving)return
+    try {
+      setSaving(true);setError('')
+      const request=await createDatasetRequest({
+        project_id:Number(projectId),requirements:requirements.trim(),domain,record_count:count,
+        required_features:features.split(',').map(x=>x.trim()).filter(Boolean),
+        required_labels:labels.split(',').map(x=>x.trim()).filter(Boolean),output_format:format,
+      })
+      setCreated(request)
+    } catch { setError('Could not create the dataset request. Check the project and required fields.') }
+    finally { setSaving(false) }
+  }
+  async function run() {
+    if(!created)return
+    try {setSaving(true);setError('');const result=await runDatasetRequest(created.id);setCreated(result)}
+    catch {setError('The request could not be run. It may no longer be pending.')}
+    finally {setSaving(false)}
+  }
   return <>
-    <PageHeader title="Create Dataset" description="Describe a dataset request and preview the adaptive acquisition strategy." />
-    {submitted && <div className="mb-4 flex items-center gap-2 rounded-md border border-emerald/30 bg-emerald/5 p-3 text-sm text-emerald"><Check className="size-4" />Dataset request created as a pending pipeline job.</div>}
+    <PageHeader title="Create Dataset" description="Submit a dataset request to the DataForge backend." />
+    {created && <div className="mb-4 rounded-md border border-emerald/30 bg-emerald/5 p-4 text-sm"><div className="flex items-center gap-2 text-emerald"><Check className="size-4"/>Request #{created.id} created · {created.status}</div>{created.status==='pending' && <button disabled={saving} onClick={()=>void run()} className="mt-3 rounded bg-ink px-3 py-2 text-white disabled:opacity-50">{saving?'Starting...':'Run pipeline'}</button>}</div>}
+    {error && <p role="alert" className="mb-4 text-sm text-danger">{error}</p>}
     <form onSubmit={submit} className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
       <section className="space-y-5 rounded-md border border-line bg-surface p-5">
-        <div><label className="mb-2 block text-sm font-medium">Dataset name</label><input required value={name} onChange={e => setName(e.target.value)} placeholder="e.g. Enterprise Phishing Corpus" className="h-10 w-full rounded border border-line bg-canvas px-3 text-sm" /></div>
-        <div><label className="mb-2 block text-sm font-medium">Cybersecurity domain</label><div className="grid gap-2 sm:grid-cols-2">{domains.map(item => <button type="button" key={item} onClick={() => setDomain(item)} className={`rounded border p-3 text-left text-sm ${domain === item ? 'border-emerald bg-emerald/5' : 'border-line bg-canvas'}`}>{item}</button>)}</div></div>
-        <div><label className="mb-2 block text-sm font-medium">Required records</label><input type="number" min="1" value={count} onChange={e => setCount(Number(e.target.value))} className="h-10 w-full rounded border border-line bg-canvas px-3 font-mono text-sm" /></div>
-        <div><label className="mb-2 block text-sm font-medium">Natural-language requirements</label><textarea rows={5} placeholder="Describe required labels, features, class balance, quality constraints, and exclusions…" className="w-full resize-none rounded border border-line bg-canvas p-3 text-sm" /></div>
-        <button className="flex h-10 items-center gap-2 rounded bg-ink px-4 text-sm font-medium text-white"><WandSparkles className="size-4" />Create dataset request</button>
+        <div><label className="mb-2 block text-sm font-medium">Project</label><select required value={projectId} onChange={e=>setProjectId(e.target.value)} disabled={loading||projects.length===0} className="h-10 w-full rounded border border-line bg-canvas px-3 text-sm"><option value="">Select a project</option>{projects.filter(p=>p.status==='active').map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></div>
+        <div><label className="mb-2 block text-sm font-medium">Domain</label><div className="grid gap-2 sm:grid-cols-2">{domains.map(item=><button type="button" key={item.value} onClick={()=>setDomain(item.value)} className={`rounded border p-3 text-left text-sm ${domain===item.value?'border-emerald bg-emerald/5':'border-line bg-canvas'}`}>{item.label}</button>)}</div></div>
+        <div><label className="mb-2 block text-sm font-medium">Required records</label><input type="number" min="1" max="5000000" required value={count} onChange={e=>setCount(Number(e.target.value))} className="h-10 w-full rounded border border-line bg-canvas px-3 font-mono text-sm"/></div>
+        <div><label className="mb-2 block text-sm font-medium">Natural-language requirements</label><textarea required minLength={3} maxLength={5000} rows={5} value={requirements} onChange={e=>setRequirements(e.target.value)} placeholder="Describe required labels, features, class balance, quality constraints, and exclusions…" className="w-full resize-none rounded border border-line bg-canvas p-3 text-sm"/></div>
+        <div><label className="mb-2 block text-sm font-medium">Required features (comma-separated)</label><input value={features} onChange={e=>setFeatures(e.target.value)} className="h-10 w-full rounded border border-line bg-canvas px-3 text-sm"/></div>
+        <div><label className="mb-2 block text-sm font-medium">Required labels (comma-separated)</label><input value={labels} onChange={e=>setLabels(e.target.value)} className="h-10 w-full rounded border border-line bg-canvas px-3 text-sm"/></div>
+        <div><label className="mb-2 block text-sm font-medium">Output format</label><select value={format} onChange={e=>setFormat(e.target.value as typeof format)} className="h-10 w-full rounded border border-line bg-canvas px-3 text-sm">{['csv','json','jsonl','parquet','xlsx'].map(x=><option key={x} value={x}>{x.toUpperCase()}</option>)}</select></div>
+        <button disabled={saving||loading||!projectId} className="flex h-10 items-center gap-2 rounded bg-ink px-4 text-sm font-medium text-white disabled:opacity-50"><WandSparkles className="size-4"/>{saving?'Submitting...':'Create dataset request'}</button>
       </section>
-      <aside className="space-y-4">
-        <div className="rounded-md border border-line bg-surface p-5"><h2 className="font-medium">Adaptive strategy</h2><div className="mt-4 space-y-2">{(['real-only','real-synthetic','synthetic-only'] as Strategy[]).map(item => <button type="button" key={item} onClick={() => setStrategy(item)} className={`w-full rounded border px-3 py-2 text-left text-sm capitalize ${strategy === item ? 'border-emerald bg-emerald/5' : 'border-line'}`}><span className="font-medium">{item.replace('-', ' + ')}</span></button>)}</div></div>
-        <div className="rounded-md border border-line bg-surface p-5"><Database className="size-5 text-muted" /><p className="mt-3 text-sm text-muted">Selection is informational in this frontend prototype. The backend adaptive engine will make the final decision after discovery and quality evaluation.</p></div>
-      </aside>
+      <aside className="space-y-4"><div className="rounded-md border border-line bg-surface p-5"><h2 className="font-medium">Adaptive strategy</h2><p className="mt-3 text-sm text-muted">The backend strategy selector determines whether the request uses real data, synthetic data, or a combination based on its assessment. The frontend does not override that decision.</p></div><div className="rounded-md border border-line bg-surface p-5"><Database className="size-5 text-muted"/><p className="mt-3 text-sm text-muted">A request is stored in PostgreSQL. You can start its pipeline after creation and monitor its recorded stages.</p></div></aside>
     </form>
   </>
 }
