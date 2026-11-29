@@ -101,3 +101,20 @@ export const createDatasetExport = async (
   id: number,
   file_format: ExportRecord['file_format'],
 ) => (await api.post<ExportRecord>(`/datasets/${id}/exports`, { file_format })).data
+
+export interface DatasetLineage {
+  id: number
+  dataset_id: number
+  record_ref: string | null
+  source_type: SourceType
+  original_source_id: number | null
+  generation_method: string | null
+  transformation_history: string[]
+  created_at: string
+}
+
+export const getDataset = async (id: number) =>
+  (await api.get<Dataset>(`/datasets/${id}`)).data
+
+export const getDatasetLineage = async (id: number) =>
+  (await api.get<DatasetLineage[]>(`/datasets/${id}/lineage`)).data
