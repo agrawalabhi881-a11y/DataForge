@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { FolderKanban, Plus, Search } from 'lucide-react'
 import PageHeader from '../components/common/PageHeader'
 import StatusBadge from '../components/common/StatusBadge'
-import { getProjects, createProject, type Project } from '../services/projectService'
+import { getProjects, createProject, deleteProject, type Project } from '../services/projectService'
 
 export default function Projects() {
   const [searchParams] = useSearchParams()
@@ -14,6 +14,7 @@ export default function Projects() {
   const [adding, setAdding] = useState(false)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
+  const [deletingId, setDeletingId] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   async function loadProjects() {
@@ -38,6 +39,24 @@ export default function Projects() {
       `${project.name} ${project.description ?? ''} ${project.status}`.toLowerCase().includes(term)
     )
   }, [projects, query])
+
+  async function removeProject(project: Project) {
+    const confirmed = window.confirm(
+      `Delete "${project.name}" and all datasets, requests, and reports inside it? This cannot be undone.`
+    )
+    if (!confirmed || deletingId !== null) return
+
+    try {
+      setDeletingId(project.id)
+      setError(null)
+      await deleteProject(project.id)
+      setProjects(items => items.filter(item => item.id !== project.id))
+    } catch {
+      setError('Unable to delete this project. It may contain data that the backend could not remove.')
+    } finally {
+      setDeletingId(null)
+    }
+  }
 
   async function addProject() {
     if (!name.trim() || saving) return
@@ -98,7 +117,13 @@ export default function Projects() {
           </div>
           <h2 className="mt-5 font-semibold">{project.name}</h2>
           <p className="mt-1 min-h-10 text-sm text-muted">{project.description || 'No description provided.'}</p>
-          <div className="mt-5 border-t border-line pt-3 text-xs text-muted">Created {new Date(project.created_at).toLocaleString()}</div>
+          <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3">
+            <span className="text-xs text-muted">Created {new Date(project.created_at).toLocaleDateString()}</span>
+            <div className="flex items-center gap-3 text-sm">
+              <Link to={`/projects/${project.id}`} className="font-medium underline">Open workspace</Link>
+              <button type="button" disabled={deletingId !== null} onClick={() => void removeProject(project)} className="text-danger underline disabled:opacity-50">{deletingId === project.id ? 'Deleting…' : 'Delete'}</button>
+            </div>
+          </div>
         </article>)}
       </div>}
   </>
