@@ -38,3 +38,17 @@ class FileValidator:
         except Exception as e:
             self.logger.error(f"File validation failed for {path.name}: {e}")
             return False
+    def validate_file(self, file_path: str) -> bool:
+        """Validate any file format supported by DataForge's unified loader."""
+        try:
+            from data_engineering.loaders.dataset_loader import load_dataset
+
+            result = load_dataset(file_path)
+            return (
+                result.dataframe is not None
+                and len(result.dataframe.columns) > 0
+                and len(result.dataframe) > 0
+            )
+        except Exception as exc:
+            self.logger.error("File validation failed for %s: %s", file_path, exc)
+            return False

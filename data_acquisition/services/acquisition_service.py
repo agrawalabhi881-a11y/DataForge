@@ -92,7 +92,28 @@ class AcquisitionService:
             stored_path_str: Optional[str] = None
             checksum: Optional[str] = None
 
-            if resolved_url and resolved_url.startswith(("http://", "https://")):
+            connector = self._resolve_connector(resolved_platform)
+            # Prefer platform connectors: repository/catalog URLs are metadata pages,
+            # not downloadable dataset files (e.g. GitHub repository HTML).
+            dl_fn = (
+                getattr(connector, "download", None)
+                or getattr(connector, "download_dataset", None)
+            ) if connector else None
+
+            if callable(dl_fn):
+                target_ref = (source_record or {}).get("dataset_identifier") or dataset_id
+                downloaded_file = dl_fn(target_ref, filename=filename) if filename else dl_fn(target_ref)
+                if not downloaded_file:
+                    raise RuntimeError(f"Connector download returned no file for '{target_ref}'.")
+                raw_stored = self.raw_storage.store_raw_file(
+                    source_file=downloaded_file,
+                    domain=resolved_domain,
+                    source_id=source_id,
+                    target_filename=filename,
+                )
+                stored_path_str = str(raw_stored)
+                checksum = self.download_manager.compute_sha256(raw_stored)
+            elif resolved_url and resolved_url.startswith(("http://", "https://")):
                 dl_result = self.download_manager.download_file(
                     url=resolved_url,
                     source_id=source_id,
@@ -106,28 +127,9 @@ class AcquisitionService:
                 stored_path_str = dl_result["storage_uri"]
                 checksum = dl_result.get("checksum")
             else:
-                connector = self._resolve_connector(resolved_platform)
-                if not connector:
-                    raise ValueError(
-                        f"No direct HTTP download_url or matching connector available for '{dataset_id}'."
-                    )
-                dl_fn = getattr(connector, "download", None) or getattr(connector, "download_dataset", None)
-                if not callable(dl_fn):
-                    raise RuntimeError(f"Connector '{connector}' does not support download.")
-
-                target_ref = (source_record or {}).get("dataset_identifier") or dataset_id
-                downloaded_file = dl_fn(target_ref, filename=filename) if filename else dl_fn(target_ref)
-                if not downloaded_file:
-                    raise RuntimeError(f"Connector download returned no file for '{target_ref}'.")
-
-                raw_stored = self.raw_storage.store_raw_file(
-                    source_file=downloaded_file,
-                    domain=resolved_domain,
-                    source_id=source_id,
-                    target_filename=filename,
+                raise ValueError(
+                    f"No direct HTTP download_url or matching connector available for '{dataset_id}'."
                 )
-                stored_path_str = str(raw_stored)
-                checksum = self.download_manager.compute_sha256(raw_stored)
 
             validate_fn = getattr(self.validator, "validate_file", None) or getattr(self.validator, "validate", None)
             if callable(validate_fn):

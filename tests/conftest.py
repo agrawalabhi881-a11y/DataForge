@@ -1,6 +1,9 @@
 from types import SimpleNamespace
 
 import pytest
+import pandas as pd
+from app.schemas.strategy import RealDataAssessment
+from app.services import module_integrations
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
@@ -126,8 +129,45 @@ def make_request(post_request):
 
 
 @pytest.fixture()
-def finished(api, make_project, make_request):
-    """A project with one request that has already run through the pipeline."""
+def finished(api, make_project, make_request, monkeypatch):
+    """Run against deterministic module outputs; never call public APIs in tests."""
+    candidate = {
+        "source_id": "SRC_001", "dataset_id": "test/repo",
+        "dataset_name": "Test phishing dataset", "name": "Test phishing dataset",
+        "platform": "GitHub", "source_url": "https://github.com/test/repo",
+        "license": "MIT", "access_status": "eligible", "relevance_score": 0.95,
+        "features": ["url", "domain", "url_length"],
+    }
+    acquired = {**candidate, "status": "completed", "storage_uri": "storage/raw/test.csv", "checksum": "abc"}
+    frame = pd.DataFrame({
+        "url": ["https://a.example", "https://b.example", "https://c.example"],
+        "domain": ["a.example", "b.example", "c.example"],
+        "url_length": [18, 18, 18],
+        "label": ["benign", "suspicious", "malicious"],
+    })
+    monkeypatch.setattr(module_integrations, "create_acquisition_runtime", lambda: {})
+    monkeypatch.setattr(module_integrations, "discover_sources", lambda request, runtime: [candidate])
+    monkeypatch.setattr(module_integrations, "acquire_sources", lambda request, candidates, runtime: ([acquired], []))
+    monkeypatch.setattr(module_integrations, "process_and_assess", lambda request, items: {
+        "dataframe": frame,
+        "assessment": RealDataAssessment(
+            available_record_count=3, available_features=list(frame.columns),
+            label_counts={"benign": 1, "suspicious": 1, "malicious": 1},
+            completeness=0.95, validity=0.95, consistency=0.95, relevance=0.95,
+        ),
+        "quality_report": {
+            "quality_status": "needs_review",
+            "metrics": {
+                "completeness": {"score": 95}, "validity": {"score": 95},
+                "uniqueness": {"score": 100}, "consistency": {"score": 95},
+            },
+            "warnings": [],
+        },
+        "processing": {"steps": [{"name": "test_processing"}], "warnings": []},
+        "source_files": [{"source_id": "SRC_001", "storage_uri": "storage/raw/test.csv"}],
+        "warnings": [],
+    })
+    monkeypatch.setattr("app.services.pipeline_service._write_dataset", lambda *args: "storage/processed/test.parquet")
     project = make_project()
     request = make_request(project["id"])
     run = api.post(f"/api/v1/requests/{request['id']}/run")

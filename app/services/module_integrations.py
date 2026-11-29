@@ -1,0 +1,310 @@
+"""Composition layer connecting LLM, data acquisition and data engineering modules."""
+from __future__ import annotations
+
+import logging
+import re
+import os
+import sys
+from pathlib import Path
+
+logger = logging.getLogger(__name__)
+
+
+def _llm_terms(request) -> list[str]:
+    """Extract optional search hints; explicit API fields always remain authoritative."""
+    root = Path(__file__).resolve().parents[2] / "llm" / "llm_schema"
+    if not root.is_dir():
+        return []
+    if str(root.parent) not in sys.path:
+        sys.path.insert(0, str(root.parent))
+    try:
+        from llm_schema.config.loader import load_provider_settings
+        from llm_schema.llm.client import MultiProviderLLMClient
+        from llm_schema.llm.requirement_parser import LLMRequirementParser
+
+        settings = load_provider_settings()
+        if not settings.available_providers:
+            return []
+        parsed = LLMRequirementParser(MultiProviderLLMClient(settings)).parse(request.requirements)
+        partial = parsed.specification or parsed.partial_requirements
+        if partial is None:
+            return []
+        return [term for field in (partial.fields or []) for term in (field.name, field.description or "") if term]
+    except Exception:
+        logger.exception("LLM requirement parsing failed; using explicit request fields.")
+        return []
+
+
+def create_acquisition_runtime():
+    """Create one shared registry for discovery and acquisition in this request."""
+    from data_acquisition.connectors.github_connector import GitHubConnector
+    from data_acquisition.connectors.uci_connector import UCIConnector
+    from data_acquisition.connectors.open_data_connector import OpenDataConnector
+    from data_acquisition.data_discovery.search_engine import DatasetDiscoveryEngine
+    from data_acquisition.metadata.source_registry import SourceRegistry
+    from data_acquisition.metadata.license_checker import LicenseChecker
+    from data_acquisition.services.discovery_service import DiscoveryService
+    from data_acquisition.services.acquisition_service import AcquisitionService
+    from data_acquisition.ingestion.raw_storage import RawStorageManager
+
+    connectors = {
+        "github": GitHubConnector(),
+        "uci": UCIConnector(),
+        "opendata": OpenDataConnector(base_url=os.getenv(
+            "DATAFORGE_OPENDATA_API", "https://catalog.data.gov/api/3/action"
+        )),
+    }
+    registry = SourceRegistry()
+    discovery = DiscoveryService(
+        discovery_engine=DatasetDiscoveryEngine(connectors=connectors),
+        registry=registry,
+        license_checker=LicenseChecker(strict_mode=True),
+    )
+    acquisition = AcquisitionService(
+        registry=registry,
+        raw_storage=RawStorageManager(os.getenv("DATAFORGE_STORAGE_DIR", "storage")),
+        connectors=connectors,
+    )
+    return {"registry": registry, "discovery": discovery, "acquisition": acquisition}
+
+
+def discover_sources(request, runtime):
+    """Search configured public connectors and optionally crawl allowlisted request URLs."""
+    query_parts = [
+        request.requirements, request.domain.replace("_", " "),
+        *request.required_features, *request.required_labels, *_llm_terms(request),
+    ]
+    candidates = runtime["discovery"].search_datasets({
+        "query": " ".join(str(x) for x in query_parts if x),
+        "description": request.requirements,
+        "domain": request.domain,
+        "record_count": request.record_count,
+        "required_features": list(request.required_features),
+        "labels": list(request.required_labels),
+        "formats": [request.output_format],
+        "require_verified_license": True,
+    }, max_results_per_source=5, register_results=True)
+
+    # Crawl only URLs explicitly supplied in the request and only when the
+    # operator configured an allowlist. Unknown scraped licenses remain unverified.
+    allowed_domains = [
+        item.strip().lower()
+        for item in os.getenv("DATAFORGE_SCRAPE_ALLOWED_DOMAINS", "").split(",")
+        if item.strip()
+    ]
+    seed_urls = re.findall(r"https?://\S+", request.requirements or "")
+    if allowed_domains and seed_urls:
+        try:
+            from data_acquisition.scraping.crawler import WebCrawler
+            from data_acquisition.scraping.url_validator import URLValidator
+
+            crawler = WebCrawler(
+                validator=URLValidator(allowed_domains=allowed_domains),
+                max_pages=5,
+                max_depth=1,
+            )
+            for item in crawler.crawl(seed_urls, domain=request.domain):
+                source_url = item.get("source_url")
+                if not source_url:
+                    continue
+                record = {
+                    "dataset_name": item.get("dataset_name") or source_url,
+                    "dataset_id": source_url,
+                    "domain": request.domain,
+                    "platform": item.get("platform") or "WebScraper",
+                    "source_url": source_url,
+                    "description": item.get("description") or "",
+                    "record_count": item.get("record_count"),
+                    "features": item.get("features") or [],
+                    "format": item.get("format"),
+                    "license": item.get("license"),
+                    "access_status": "unknown",
+                }
+                record["source_id"] = runtime["registry"].register_source(record)
+                candidates.append(record)
+        except Exception:
+            logger.exception("Allowlisted web scraping failed; continuing with API connector results.")
+    return candidates
+
+
+def acquire_sources(request, candidates, runtime):
+    """Acquire only sources whose license checker returned an eligible status."""
+    eligible = [
+        item for item in candidates
+        if item.get("access_status") == "eligible" and item.get("source_id")
+    ]
+    acquired, warnings = [], []
+    for candidate in eligible[:3]:
+        result = runtime["acquisition"].acquire_dataset(
+            dataset_id=str(candidate["source_id"]),
+            connector_name=str(candidate.get("platform") or "").lower(),
+            domain=request.domain,
+        )
+        if result.get("status") == "completed" and result.get("storage_uri"):
+            acquired.append({**candidate, **result})
+        else:
+            warnings.append(
+                f"Acquisition failed for {candidate.get('dataset_name')}: "
+                f"{result.get('error') or 'unknown error'}"
+            )
+    if not candidates:
+        warnings.append("No candidates discovered from configured public connectors.")
+    elif not eligible:
+        warnings.append("No candidate had a recognized permissive license; no source was acquired.")
+    return acquired, warnings
+
+
+def process_and_assess(request, acquired):
+    """Load raw files, run explicit domain processing, deduplicate and measure quality."""
+    import pandas as pd
+    from data_engineering.loaders.dataset_loader import load_dataset
+    from data_engineering.services.processing_service import ProcessingStep, process_dataset
+    from data_engineering.services.quality_service import assess_dataset_quality
+    from data_engineering.cleaning.duplicate_removal import remove_duplicates
+    from app.schemas.strategy import RealDataAssessment
+
+    frames, source_files, warnings = [], [], []
+    for item in acquired:
+        try:
+            path = Path(str(item["storage_uri"]))
+            loaded = load_dataset(path)
+            frame = loaded.dataframe.copy(deep=True)
+            frame["_dataforge_source_id"] = str(item.get("source_id"))
+            frame["_dataforge_source_platform"] = str(item.get("platform") or "")
+            frames.append(frame)
+            source_files.append({
+                "source_id": item.get("source_id"),
+                "platform": item.get("platform"),
+                "storage_uri": str(path),
+                "checksum": item.get("checksum"),
+                "record_count": len(loaded.dataframe),
+            })
+        except Exception as exc:
+            warnings.append(f"Could not load source {item.get('source_id')}: {exc}")
+
+    if not frames:
+        return {
+            "dataframe": pd.DataFrame(),
+            "assessment": RealDataAssessment(relevance=0.0),
+            "quality_report": {},
+            "processing": {"steps": [], "warnings": warnings},
+            "source_files": source_files,
+            "warnings": warnings,
+        }
+
+    combined = pd.concat(frames, ignore_index=True, sort=False)
+    steps = []
+    if request.domain == "phishing" and "url" in combined:
+        from data_engineering.domain_processing.phishing import process_phishing
+        steps.append(ProcessingStep("phishing_feature_extraction", process_phishing))
+    elif request.domain == "attack_logs" and "timestamp" in combined:
+        from data_engineering.domain_processing.attack_logs import process_attack_logs
+        steps.append(ProcessingStep("attack_log_validation", process_attack_logs))
+    elif request.domain == "vulnerable_code" and "code_snippet" in combined:
+        from data_engineering.domain_processing.vulnerable_code import process_vulnerable_code
+        steps.append(ProcessingStep("vulnerable_code_validation", process_vulnerable_code))
+    elif request.domain == "user_behavior" and {"timestamp", "user_id"}.issubset(combined.columns):
+        from data_engineering.domain_processing.user_behavior import process_user_behavior
+        steps.append(ProcessingStep("user_behavior_validation", process_user_behavior))
+    else:
+        warnings.append(f"No domain processor applied: expected canonical columns for {request.domain} were not present.")
+
+    steps.append(ProcessingStep("exact_duplicate_removal", lambda frame: remove_duplicates(frame)))
+    processed = process_dataset(combined, steps, dataset_id=f"request-{request.id}", domain=request.domain)
+    frame = processed.dataframe
+
+    validity_rules = {}
+    if request.domain == "phishing" and "url" in frame:
+        validity_rules["url"] = "url"
+    elif request.domain == "attack_logs":
+        for col, rule in {
+            "timestamp": "timestamp", "source_ip": "ip", "destination_ip": "ip",
+            "source_port": "port", "destination_port": "port",
+        }.items():
+            if col in frame:
+                validity_rules[col] = rule
+    elif request.domain == "vulnerable_code" and "code_snippet" in frame:
+        validity_rules["code_snippet"] = "nonempty"
+    elif request.domain == "user_behavior":
+        if "timestamp" in frame:
+            validity_rules["timestamp"] = "timestamp"
+        if "user_id" in frame:
+            validity_rules["user_id"] = "nonempty"
+
+    quality = assess_dataset_quality(
+        frame, dataset_id=f"request-{request.id}", domain=request.domain,
+        required_columns=list(request.required_features),
+        required_features=list(request.required_features),
+        report_options={"validity_rules": validity_rules},
+    ).report
+    metrics = quality.get("metrics", {})
+    # Neutral scores from unconfigured rule sets are not measured passes.
+    if not validity_rules and "validity" in metrics:
+        metrics["validity"]["score"] = None
+    if not (metrics.get("consistency") or {}).get("checked_values") and "consistency" in metrics:
+        metrics["consistency"]["score"] = None
+    def score(name):
+        metric = metrics.get(name) or {}
+        if name == "validity" and not validity_rules:
+            return 0.5  # neutral for strategy selection; report remains explicitly unassessed
+        if name == "consistency" and not (metric.get("checked_values") or 0):
+            return 0.5  # neutral for strategy selection; report remains explicitly unassessed
+        return max(0.0, min(1.0, float(metric.get("score") or 0.0) / 100.0))
+
+    labels = {}
+    if "label" in frame:
+        labels = {str(k): int(v) for k, v in frame["label"].value_counts(dropna=True).items()}
+    relevance = [float(x.get("relevance_score") or 0) for x in acquired if x.get("relevance_score") is not None]
+    assessment = RealDataAssessment(
+        available_record_count=len(frame),
+        available_features=[str(c) for c in frame.columns],
+        label_counts=labels,
+        completeness=score("completeness"),
+        validity=score("validity"),
+        consistency=score("consistency"),
+        relevance=sum(relevance) / len(relevance) if relevance else 0.0,
+    )
+    warnings.extend(processed.warnings)
+    warnings.extend(quality.get("warnings") or [])
+    return {
+        "dataframe": frame,
+        "assessment": assessment,
+        "quality_report": quality,
+        "processing": {"steps": processed.steps, "warnings": processed.warnings, "metadata": processed.metadata},
+        "source_files": source_files,
+        "warnings": warnings,
+    }
+
+
+def persist_source(db, request, candidate):
+    from app.models.data_source import DataSource
+    platform = str(candidate.get("platform") or "unknown")[:50]
+    identifier = str(candidate.get("dataset_id") or candidate.get("source_id") or "")[:200]
+    source = db.query(DataSource).filter(
+        DataSource.platform == platform,
+        DataSource.dataset_identifier == identifier,
+    ).one_or_none()
+    if source is None:
+        source = DataSource(
+            name=str(candidate.get("dataset_name") or candidate.get("name") or identifier)[:200],
+            platform=platform,
+            source_url=str(candidate.get("source_url") or ""),
+            dataset_identifier=identifier or None,
+            domain=request.domain,
+            license_info=candidate.get("license"),
+            license_status=(
+                "verified_open" if candidate.get("access_status") == "eligible"
+                else "restricted" if candidate.get("access_status") == "restricted"
+                else "unverified"
+            ),
+            source_metadata={
+                "description": candidate.get("description"),
+                "relevance_score": candidate.get("relevance_score"),
+                "format": candidate.get("format"),
+                "features": candidate.get("features") or [],
+                "registry_source_id": candidate.get("source_id"),
+            },
+        )
+        db.add(source)
+        db.flush()
+    return source

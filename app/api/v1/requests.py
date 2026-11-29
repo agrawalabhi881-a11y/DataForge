@@ -86,7 +86,7 @@ def cancel_request(
     return request_service.cancel_request(db, request)
 
 @router.post("/{request_id}/run", response_model=RequestOut,
-             summary="Run the pipeline for a pending request (mock adapters for now)")
+             summary="Run discovery, acquisition, processing, quality assessment and adaptive strategy selection")
 def run_request(
     request_id: int,
     db: Session = Depends(get_db),

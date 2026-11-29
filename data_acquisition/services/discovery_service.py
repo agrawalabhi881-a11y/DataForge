@@ -36,8 +36,10 @@ class DiscoveryService:
         if not license_val:
             return "unknown"
 
-        check_fn = getattr(self.license_checker, "is_eligible", None) or getattr(
-            self.license_checker, "check_license", None
+        check_fn = (
+            getattr(self.license_checker, "is_eligible", None)
+            or getattr(self.license_checker, "check_license", None)
+            or getattr(self.license_checker, "is_license_compliant", None)
         )
         if callable(check_fn):
             result = check_fn(license_val)
