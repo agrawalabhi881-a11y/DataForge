@@ -23,7 +23,7 @@ export default function CreateDataset() {
   const [loading,setLoading] = useState(true)
   const [saving,setSaving] = useState(false)
   const [error,setError] = useState('')
-  useEffect(()=>{getProjects().then(items=>{setProjects(items);if(items.length)setProjectId(String(items[0].id))}).catch(()=>setError('Unable to load projects. Create a project first.')).finally(()=>setLoading(false))},[])
+  useEffect(()=>{getProjects().then(setProjects).catch(()=>setError('Unable to load projects. Create a project first.')).finally(()=>setLoading(false))},[])
   async function submit(event:FormEvent) {
     event.preventDefault()
     if(!projectId || !requirements.trim() || saving)return
