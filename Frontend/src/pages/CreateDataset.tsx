@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { Check, Database, WandSparkles } from 'lucide-react'
 import PageHeader from '../components/common/PageHeader'
 import { getProjects, type Project } from '../services/projectService'
@@ -24,7 +24,7 @@ export default function CreateDataset() {
   const [saving,setSaving] = useState(false)
   const [error,setError] = useState('')
   useEffect(()=>{getProjects().then(items=>{setProjects(items);if(items.length)setProjectId(String(items[0].id))}).catch(()=>setError('Unable to load projects. Create a project first.')).finally(()=>setLoading(false))},[])
-  async function submit(event:React.FormEvent) {
+  async function submit(event:FormEvent) {
     event.preventDefault()
     if(!projectId || !requirements.trim() || saving)return
     try {
