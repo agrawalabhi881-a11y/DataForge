@@ -1,22 +1,34 @@
-import { Activity, RotateCcw } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { Activity } from 'lucide-react'
 import PageHeader from '../components/common/PageHeader'
 import StatusBadge from '../components/common/StatusBadge'
-import type { PipelineJob } from '../types'
+import { listRequests, getRequestStages, type DatasetRequest, type PipelineStage } from '../services/dataService'
 
-const jobs: PipelineJob[] = [
-  { id:'JOB-1042', name:'Phishing Detector v2', stage:'Quality assessment', progress:72, status:'running', updatedAt:'Just now' },
-  { id:'JOB-1041', name:'Lateral Movement Corpus', stage:'Dataset export', progress:100, status:'completed', updatedAt:'8 min ago' },
-  { id:'JOB-1038', name:'SAST Training Set', stage:'Waiting for discovery', progress:18, status:'pending', updatedAt:'32 min ago' },
-  { id:'JOB-1035', name:'Behavior Baseline', stage:'Acquisition', progress:44, status:'failed', updatedAt:'1 h ago' },
-]
-
+type PipelineItem = { request: DatasetRequest; stages: PipelineStage[] }
 export default function Pipelines() {
+  const [items, setItems] = useState<PipelineItem[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  async function load() {
+    try {
+      setError('')
+      const requests = await listRequests()
+      const rows = await Promise.all(requests.map(async request => ({
+        request, stages: await getRequestStages(request.id),
+      })))
+      setItems(rows)
+    } catch { setError('Unable to load pipeline requests and stages.') }
+    finally { setLoading(false) }
+  }
+  useEffect(() => { void load() }, [])
   return <>
-    <PageHeader title="Pipeline Monitoring" description="Track discovery, acquisition, processing, generation, validation, and export jobs." />
-    <div className="space-y-3">{jobs.map(job => <article key={job.id} className="rounded-md border border-line bg-surface p-4">
-      <div className="flex items-start justify-between gap-4"><div className="flex gap-3"><div className="grid size-9 shrink-0 place-items-center rounded bg-canvas"><Activity className="size-4 text-muted" /></div><div><div className="flex items-center gap-2"><h2 className="text-sm font-semibold">{job.name}</h2><span className="font-mono text-xs text-muted">{job.id}</span></div><p className="mt-1 text-sm text-muted">{job.stage}</p></div></div><div className="flex items-center gap-3"><StatusBadge status={job.status} />{job.status === 'failed' && <button aria-label="Retry job" className="rounded p-1.5 hover:bg-canvas"><RotateCcw className="size-4" /></button>}</div></div>
-      <div className="mt-4"><div className="mb-1 flex justify-between text-xs text-muted"><span>Progress</span><span className="font-mono">{job.progress}%</span></div><div className="h-1.5 overflow-hidden rounded-full bg-line"><div className="h-full rounded-full bg-emerald" style={{ width:`${job.progress}%` }} /></div></div>
-      <p className="mt-2 text-xs text-muted">Updated {job.updatedAt}</p>
-    </article>)}</div>
+    <PageHeader title="Pipeline Monitoring" description="Track the stages recorded for your dataset requests." action={<button onClick={() => {setLoading(true); void load()}} className="rounded border border-line px-3 py-2 text-sm">Refresh</button>} />
+    {loading ? <p className="py-8 text-center text-sm text-muted">Loading pipeline activity...</p>
+      : error ? <div role="alert" className="rounded border border-danger/30 p-4 text-sm">{error}<button onClick={() => {setLoading(true); void load()}} className="ml-2 underline">Retry</button></div>
+      : items.length === 0 ? <div className="rounded-md border border-line bg-surface p-10 text-center"><h2 className="font-semibold">No pipeline requests</h2><p className="mt-2 text-sm text-muted">Create a dataset request to see its pipeline stages here.</p></div>
+      : <div className="space-y-3">{items.map(({request, stages}) => <article key={request.id} className="rounded-md border border-line bg-surface p-4">
+        <div className="flex flex-wrap items-start justify-between gap-3"><div className="flex gap-3"><div className="grid size-9 place-items-center rounded bg-canvas"><Activity className="size-4 text-muted" /></div><div><h2 className="text-sm font-semibold">Request #{request.id} · {request.domain}</h2><p className="mt-1 text-sm text-muted">{request.record_count.toLocaleString()} records · {request.requirements}</p></div></div><StatusBadge status={request.status} /></div>
+        <div className="mt-4 border-t border-line pt-3">{stages.length === 0 ? <p className="text-xs text-muted">No stages recorded yet.</p> : <ol className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{stages.map(stage => <li key={stage.id} className="rounded bg-canvas p-3"><div className="flex items-center justify-between gap-2"><span className="text-sm font-medium">{stage.stage.replaceAll('_',' ')}</span><StatusBadge status={stage.status} /></div>{stage.message && <p className="mt-1 text-xs text-muted">{stage.message}</p>}</li>)}</ol>}</div>
+      </article>)}</div>}
   </>
 }
