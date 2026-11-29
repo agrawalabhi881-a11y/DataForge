@@ -86,15 +86,15 @@ export default function Datasets() {
       <div className="flex flex-wrap items-center gap-2">
         <select aria-label="Filter by domain" value={domain} onChange={event => setDomain(event.target.value)} className={controlClass}>
           <option value="all">All domains</option>
-          {domains.map(value => <option key={value} value={value}>{value.replaceAll('_', ' ')}</option>)}
+          {domains.map(value => <option key={value} value={value}>{value.replace(/_/g, ' ')}</option>)}
         </select>
         <select aria-label="Filter by quality status" value={status} onChange={event => setStatus(event.target.value)} className={controlClass}>
           <option value="all">All statuses</option>
-          {statuses.map(value => <option key={value} value={value}>{value.replaceAll('_', ' ')}</option>)}
+          {statuses.map(value => <option key={value} value={value}>{value.replace(/_/g, ' ')}</option>)}
         </select>
         <select aria-label="Filter by source type" value={sourceType} onChange={event => setSourceType(event.target.value)} className={controlClass}>
           <option value="all">All source types</option>
-          {sourceTypes.map(value => <option key={value} value={value}>{value.replaceAll('_', ' ')}</option>)}
+          {sourceTypes.map(value => <option key={value} value={value}>{value.replace(/_/g, ' ')}</option>)}
         </select>
         {hasFilters && <button type="button" onClick={clearFilters} className="h-10 px-2 text-sm text-muted underline">Clear filters</button>}
         <span className="ml-auto text-xs text-muted">{loading ? 'Loading…' : `${visible.length} of ${items.length} datasets`}</span>
