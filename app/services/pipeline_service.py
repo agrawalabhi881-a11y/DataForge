@@ -211,8 +211,14 @@ def _execute(db: Session, request: DatasetRequest) -> None:
             )
             db.add(generation_job)
             db.flush()
-            generated = generate_synthetic_records(request, generate_count, plan)
-            generation_frame = generated["dataframe"]
+            try:
+                generated = generate_synthetic_records(request, generate_count, plan)
+            except Exception as exc:
+                generation_job.status = "failed"
+                generation_job.error_message = str(exc)[:2000]
+                generation_job.completed_at = _now()
+                db.commit()
+                raise
             generation_job.generated_count = int(generated["generated_count"])
             generation_job.status = "completed"
             generation_job.config = {
