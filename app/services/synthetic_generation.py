@@ -133,7 +133,7 @@ def generate_synthetic_records(request, count: int, plan: Any = None):
         "generated_count": len(frame),
         "generation_method": "rule_based",
         "label_counts": {str(k): int(v) for k, v in frame["label"].value_counts().items()},
-        "validation_report": validation_report.model_dump(),
+        "validation_report": {**validation_report.model_dump(), "is_valid": validation_report.is_valid},
         "privacy_report": privacy_report.model_dump(),
         "warnings": warnings,
         "generator": type(generator).__name__,
