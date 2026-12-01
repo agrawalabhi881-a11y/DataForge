@@ -15,6 +15,7 @@ from app.models.pipeline_stage import PipelineStage
 from app.models.quality_report import QualityReport
 from app.schemas.strategy import Requirements, SourceEligibility
 from app.services import module_integrations
+from app.services.synthetic_generation import generate_synthetic_records
 
 
 class InvalidStateError(Exception):
@@ -116,9 +117,7 @@ def _execute(db: Session, request: DatasetRequest) -> None:
         for candidate in candidates:
             source = module_integrations.persist_source(db, request, candidate)
             source_rows[str(candidate.get("source_id"))] = source
-        stage.message = (
-            f"Discovered {len(candidates)} candidate source(s)."
-        )
+        stage.message = f"Discovered {len(candidates)} candidate source(s)."
 
     # 2. Persist actual acquisition outcomes. Failed downloads are not treated as real data.
     with tracked_stage(db, request.id, "acquisition") as stage:
@@ -183,9 +182,13 @@ def _execute(db: Session, request: DatasetRequest) -> None:
         warnings.extend(decision.warnings)
         stage.message = f"{decision.strategy}: " + "; ".join(decision.reasons)[:350]
 
-    # 5. Synthetic generation intentionally remains a visible mock until the ML module arrives.
+    # 5. Generate actual synthetic rows using the DataGenerator package.
     plan = decision.generation_plan
-    generate_count = plan.records_to_generate if plan else 0
+    generate_count = int(plan.records_to_generate) if plan else 0
+    if decision.strategy == "synthetic_only" and generate_count == 0:
+        generate_count = request.record_count
+    generated = None
+    generation_job = None
     if generate_count > 0:
         with tracked_stage(db, request.id, "generation") as stage:
             generation_job = GenerationJob(
@@ -193,46 +196,88 @@ def _execute(db: Session, request: DatasetRequest) -> None:
                 method="rule_based",
                 requested_count=generate_count,
                 generated_count=0,
-                status="pending",
+                status="running",
                 config={
-                    **plan.model_dump(),
-                    "mocked": True,
-                    "note": "Synthetic generator not connected yet; no synthetic records were produced.",
+                    **(plan.model_dump() if plan else {}),
+                    "generator": "DataGenerator.GenerationEngine",
+                    "generation_method": "rule_based",
+                    "mocked": False,
                 },
             )
             db.add(generation_job)
-            warnings.append(
-                f"Synthetic generation is still mocked: {generate_count} record(s) planned, 0 generated."
-            )
+            db.flush()
+            generated = generate_synthetic_records(request, generate_count, plan)
+            generation_frame = generated["dataframe"]
+            generation_job.generated_count = int(generated["generated_count"])
+            generation_job.status = "completed"
+            generation_job.config = {
+                **generation_job.config,
+                "label_counts": generated["label_counts"],
+                "generator": generated["generator"],
+            }
+            generation_job.completed_at = _now()
+            warnings.extend(generated["warnings"])
             stage.message = (
-                f"Mock placeholder only: {generate_count} record(s) planned; "
-                "no synthetic records generated."
+                f"Generated and validated {generation_job.generated_count} "
+                f"synthetic record(s) with {generated['generator']}."
             )
 
-    # 6. Persist only records that really exist. Never report mock rows as generated or validated.
+    # 6. Persist the exact real/synthetic rows and their provenance.
     with tracked_stage(db, request.id, "dataset_build") as stage:
-        frame = processed["dataframe"]
-        if frame is not None and not frame.empty:
-            real_limit = min(len(frame), request.record_count)
-            output_frame = frame.head(real_limit).copy()
+        real_frame = processed["dataframe"]
+        if real_frame is not None and not real_frame.empty:
+            real_frame = real_frame.head(request.record_count).copy()
+            real_frame["_dataforge_source_type"] = "real"
         else:
-            output_frame = None
+            real_frame = None
 
-        has_real = output_frame is not None and not output_frame.empty
-        source_type = "real" if has_real else "synthetic"
-        actual_count = len(output_frame) if has_real else 0
-        report = (
-            module_integrations.assess_output_quality(
-                request, output_frame, processed.get("validity_rules", {})
+        if decision.strategy == "synthetic_only":
+            real_frame = None
+        synthetic_frame = generated["dataframe"] if generated else None
+        if decision.strategy == "real_only":
+            synthetic_frame = None
+
+        frames = [frame for frame in (real_frame, synthetic_frame) if frame is not None and not frame.empty]
+        if not frames:
+            raise RuntimeError(
+                "Pipeline produced no usable records: no real rows were acquired and "
+                "the selected strategy produced no synthetic rows."
             )
-            if has_real else {}
+        import pandas as pd
+        output_frame = pd.concat(frames, ignore_index=True, sort=False)
+        output_frame = output_frame.head(request.record_count).copy()
+
+        has_real = bool((output_frame.get("_dataforge_source_type") == "real").any()) if "_dataforge_source_type" in output_frame else False
+        has_synthetic = bool((output_frame.get("_dataforge_source_type") == "synthetic").any()) if "_dataforge_source_type" in output_frame else False
+        if has_real and has_synthetic:
+            source_type = "mixed"
+        elif has_synthetic:
+            source_type = "synthetic"
+        else:
+            source_type = "real"
+        actual_count = len(output_frame)
+
+        # Keep internal routing columns out of the user's exported dataset.
+        export_frame = output_frame.drop(
+            columns=[
+                column for column in output_frame.columns
+                if column.startswith("_dataforge_")
+            ],
+            errors="ignore",
+        )
+        report = module_integrations.assess_output_quality(
+            request, export_frame, processed.get("validity_rules", {})
         )
         quality_status = "pending"
-        if has_real and report.get("quality_status") == "validated" and generate_count == 0:
+        if report.get("quality_status") == "validated":
             quality_status = "validated"
-        elif has_real and report.get("quality_status") == "needs_improvement" and generate_count == 0:
+        elif report.get("quality_status") == "needs_improvement":
             quality_status = "failed"
 
+        visible_features = [
+            str(column) for column in export_frame.columns
+            if not str(column).startswith("_dataforge_")
+        ]
         dataset = Dataset(
             project_id=request.project_id,
             request_id=request.id,
@@ -240,57 +285,78 @@ def _execute(db: Session, request: DatasetRequest) -> None:
             domain=request.domain,
             dataset_type=f"{request.domain}_dataset",
             record_count=actual_count,
-            features=list(output_frame.columns) if has_real else list(request.required_features),
+            features=visible_features,
             storage_uri=None,
             file_format=request.output_format,
-            stage="final" if decision.strategy == "real_only" and has_real else ("processed" if has_real else "raw"),
+            stage="synthetic" if source_type == "synthetic" else ("final" if source_type == "mixed" else "processed"),
             source_type=source_type,
             quality_status=quality_status,
         )
         db.add(dataset)
         db.flush()
         dataset.dataset_code = f"DF_{dataset.id:06d}"
-        dataset.storage_uri = _write_dataset(output_frame, dataset.dataset_code, request.output_format) if has_real else None
+        dataset.storage_uri = _write_dataset(export_frame, dataset.dataset_code, request.output_format)
+        if generation_job is not None:
+            generation_job.dataset_id = dataset.id
 
-        for item in acquired:
-            source = source_rows.get(str(item.get("source_id")))
-            if source is not None:
+        if has_real:
+            for item in acquired:
+                source = source_rows.get(str(item.get("source_id")))
+                if source is not None:
+                    db.add(DatasetLineage(
+                        dataset_id=dataset.id,
+                        record_ref=f"source:{source.id}",
+                        source_type="real",
+                        original_source_id=source.id,
+                        transformation_history=[
+                            "raw_acquisition",
+                            "dataset_loader",
+                            *[step.get("name", "processing") for step in processed["processing"].get("steps", [])],
+                        ],
+                    ))
+
+        if has_synthetic and "_dataforge_record_id" in output_frame:
+            synthetic_rows = output_frame[
+                output_frame["_dataforge_source_type"] == "synthetic"
+            ]
+            for record_id in synthetic_rows["_dataforge_record_id"].astype(str):
                 db.add(DatasetLineage(
                     dataset_id=dataset.id,
-                    record_ref=f"source:{source.id}",
-                    source_type="real",
-                    original_source_id=source.id,
-                    transformation_history=[
-                        "raw_acquisition",
-                        "dataset_loader",
-                        *[step.get("name", "processing") for step in processed["processing"].get("steps", [])],
-                    ],
+                    record_ref=f"synthetic:{record_id}",
+                    source_type="synthetic",
+                    original_source_id=None,
+                    generation_method="rule_based",
+                    transformation_history=["DataGenerator.GenerationEngine", "schema_adapter"],
                 ))
 
+        class_distribution = (
+            {str(k): int(v) for k, v in export_frame["label"].value_counts(dropna=True).items()}
+            if "label" in export_frame else {}
+        )
         db.add(QualityReport(
             dataset_id=dataset.id,
             completeness_score=_score(report, "completeness"),
             validity_score=_score(report, "validity"),
             uniqueness_score=_score(report, "uniqueness"),
             consistency_score=_score(report, "consistency"),
-            class_distribution=(
-                {str(k): int(v) for k, v in output_frame["label"].value_counts(dropna=True).items()}
-                if has_real and "label" in output_frame else {}
-            ),
+            class_distribution=class_distribution,
             validation_results={
                 "mock": False,
                 "quality_report": report,
                 "processing": processed["processing"],
                 "source_files": processed["source_files"],
                 "synthetic_generation": {
-                    "mocked": True,
+                    "mocked": False,
                     "planned_records": generate_count,
-                    "generated_records": 0,
+                    "generated_records": int(generated["generated_count"]) if generated else 0,
+                    "generation_method": "rule_based" if generated else None,
+                    "label_counts": generated["label_counts"] if generated else {},
+                    "generator": generated["generator"] if generated else None,
                 },
             },
             warnings=warnings,
         ))
         stage.message = (
-            f"Created {dataset.dataset_code}: {actual_count} actual real record(s); "
-            f"synthetic generation remains mocked."
+            f"Created {dataset.dataset_code}: {actual_count} persisted record(s) "
+            f"({source_type}; {int(generated['generated_count']) if generated else 0} synthetic)."
         )
