@@ -332,19 +332,20 @@ def _execute(db: Session, request: DatasetRequest) -> None:
                         ],
                     ))
 
-        if has_synthetic and "_dataforge_record_id" in output_frame:
-            synthetic_rows = output_frame[
-                output_frame["_dataforge_source_type"] == "synthetic"
-            ]
-            for record_id in synthetic_rows["_dataforge_record_id"].astype(str):
-                db.add(DatasetLineage(
-                    dataset_id=dataset.id,
-                    record_ref=f"synthetic:{record_id}",
-                    source_type="synthetic",
-                    original_source_id=None,
-                    generation_method="rule_based",
-                    transformation_history=["DataGenerator.GenerationEngine", "schema_adapter"],
-                ))
+        if has_synthetic and generated:
+            db.add(DatasetLineage(
+                dataset_id=dataset.id,
+                record_ref=f"synthetic_batch:{generation_job.id if generation_job else request.id}",
+                source_type="synthetic",
+                original_source_id=None,
+                generation_method="rule_based",
+                transformation_history=[
+                    "DataGenerator.GenerationEngine",
+                    "schema_adapter",
+                    f"generated_records:{int(generated['generated_count'])}",
+                    f"label_counts:{generated['label_counts']}",
+                ],
+            ))
 
         class_distribution = (
             {str(k): int(v) for k, v in export_frame["label"].value_counts(dropna=True).items()}
