@@ -88,6 +88,18 @@ def generate_synthetic_records(request, count: int, plan: Any = None):
         }
         if request.domain == "vulnerable_code" and "code_sample" in row:
             row["code_snippet"] = row.pop("code_sample")
+        if request.domain == "phishing" and isinstance(row.get("url"), str):
+            from urllib.parse import urlparse
+            import ipaddress
+            parsed_url = urlparse(row["url"])
+            row["url_length"] = len(row["url"])
+            row["has_https"] = parsed_url.scheme.lower() == "https"
+            row["dot_count"] = (parsed_url.hostname or "").count(".")
+            try:
+                ipaddress.ip_address(parsed_url.hostname or "")
+                row["has_ip"] = True
+            except ValueError:
+                row["has_ip"] = False
         rows.append(row)
 
     import pandas as pd
