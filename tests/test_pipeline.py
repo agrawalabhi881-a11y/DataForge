@@ -28,4 +28,4 @@ def test_pipeline_creates_a_dataset(api, finished):
     assert datasets[0]["dataset_code"].startswith("DF_")
     assert datasets[0]["source_type"] == "mixed"
     assert datasets[0]["record_count"] == 50000
-    assert datasets[0]["quality_status"] == "pending"
+    assert datasets[0]["quality_status"] == "validated"
