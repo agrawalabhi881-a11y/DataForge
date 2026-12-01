@@ -34,6 +34,8 @@ def generate_synthetic_records(request, count: int, plan: Any = None):
 
     try:
         from dataforge.engines.generation_engine import GenerationEngine
+        from dataforge.evaluation.validator import DataValidator
+        from dataforge.evaluation.privacy import PrivacyEvaluator
     except Exception as exc:
         raise RuntimeError(f"Could not load DataGenerator package: {exc}") from exc
 
@@ -76,6 +78,13 @@ def generate_synthetic_records(request, count: int, plan: Any = None):
     if len(records) != count:
         raise RuntimeError(f"Generator returned {len(records)} records; expected exactly {count}.")
 
+    validation_report = DataValidator().validate_batch(records)
+    if not validation_report.is_valid:
+        raise RuntimeError(
+            "Synthetic record validation failed: " + "; ".join(validation_report.errors[:5])
+        )
+    privacy_report = PrivacyEvaluator().evaluate(records)
+
     rows = []
     for record in records:
         metadata = dict(record.metadata or {})
@@ -112,7 +121,7 @@ def generate_synthetic_records(request, count: int, plan: Any = None):
     requested_features = set(request.required_features or [])
     available = set(frame.columns)
     missing = sorted(requested_features - available)
-    warnings = []
+    warnings = list(validation_report.warnings) + list(privacy_report.privacy_warnings)
     if missing:
         warnings.append(
             "Synthetic generator does not currently produce these requested features: "
@@ -124,6 +133,8 @@ def generate_synthetic_records(request, count: int, plan: Any = None):
         "generated_count": len(frame),
         "generation_method": "rule_based",
         "label_counts": {str(k): int(v) for k, v in frame["label"].value_counts().items()},
+        "validation_report": validation_report.model_dump(),
+        "privacy_report": privacy_report.model_dump(),
         "warnings": warnings,
         "generator": type(generator).__name__,
     }
