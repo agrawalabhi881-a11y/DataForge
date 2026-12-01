@@ -185,8 +185,13 @@ def _execute(db: Session, request: DatasetRequest) -> None:
     # 5. Generate actual synthetic rows using the DataGenerator package.
     plan = decision.generation_plan
     generate_count = int(plan.records_to_generate) if plan else 0
-    if decision.strategy == "synthetic_only" and generate_count == 0:
+    if decision.strategy == "synthetic_only":
         generate_count = request.record_count
+    elif decision.strategy == "real_plus_synthetic" and plan:
+        generate_count = min(
+            request.record_count,
+            max(generate_count, request.record_count - int(plan.real_records_to_use)),
+        )
     generated = None
     generation_job = None
     if generate_count > 0:
@@ -226,7 +231,14 @@ def _execute(db: Session, request: DatasetRequest) -> None:
     with tracked_stage(db, request.id, "dataset_build") as stage:
         real_frame = processed["dataframe"]
         if real_frame is not None and not real_frame.empty:
-            real_frame = real_frame.head(request.record_count).copy()
+            real_limit = request.record_count
+            if decision.strategy == "synthetic_only":
+                real_limit = 0
+            elif decision.strategy == "real_plus_synthetic":
+                real_limit = max(0, request.record_count - generate_count)
+                if plan:
+                    real_limit = min(real_limit, int(plan.real_records_to_use))
+            real_frame = real_frame.head(real_limit).copy()
             real_frame["_dataforge_source_type"] = "real"
         else:
             real_frame = None
@@ -246,6 +258,11 @@ def _execute(db: Session, request: DatasetRequest) -> None:
         import pandas as pd
         output_frame = pd.concat(frames, ignore_index=True, sort=False)
         output_frame = output_frame.head(request.record_count).copy()
+        if decision.strategy != "real_only" and len(output_frame) != request.record_count:
+            raise RuntimeError(
+                f"Selected strategy requires {request.record_count} records, but only "
+                f"{len(output_frame)} could be assembled."
+            )
 
         has_real = bool((output_frame.get("_dataforge_source_type") == "real").any()) if "_dataforge_source_type" in output_frame else False
         has_synthetic = bool((output_frame.get("_dataforge_source_type") == "synthetic").any()) if "_dataforge_source_type" in output_frame else False
