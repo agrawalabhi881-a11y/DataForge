@@ -1,0 +1,6 @@
+# Default DataForge Generation Configuration
+data_type: phishing
+count: 10
+random_seed: 42
+generation_method: rule_based
+output_format: json
