@@ -167,6 +167,16 @@ def finished(api, make_project, make_request, monkeypatch):
         "source_files": [{"source_id": "SRC_001", "storage_uri": "storage/raw/test.csv"}],
         "warnings": [],
     })
+    monkeypatch.setattr(module_integrations, "assess_output_quality", lambda request, dataframe, rules: {
+        "quality_status": "validated",
+        "metrics": {
+            "completeness": {"score": 90},
+            "validity": {"score": 95},
+            "uniqueness": {"score": 100},
+            "consistency": {"score": 95},
+        },
+        "warnings": [],
+    })
     monkeypatch.setattr("app.services.pipeline_service._write_dataset", lambda *args: "storage/processed/test.parquet")
     project = make_project()
     request = make_request(project["id"])
