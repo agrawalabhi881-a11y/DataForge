@@ -219,6 +219,8 @@ def _execute(db: Session, request: DatasetRequest) -> None:
                 **generation_job.config,
                 "label_counts": generated["label_counts"],
                 "generator": generated["generator"],
+                "validation": generated["validation_report"],
+                "privacy_score": generated["privacy_report"]["privacy_score"],
             }
             generation_job.completed_at = _now()
             warnings.extend(generated["warnings"])
@@ -370,6 +372,8 @@ def _execute(db: Session, request: DatasetRequest) -> None:
                     "generation_method": "rule_based" if generated else None,
                     "label_counts": generated["label_counts"] if generated else {},
                     "generator": generated["generator"] if generated else None,
+                    "validation": generated["validation_report"] if generated else None,
+                    "privacy": generated["privacy_report"] if generated else None,
                 },
             },
             warnings=warnings,
