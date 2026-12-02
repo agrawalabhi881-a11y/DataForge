@@ -1,5 +1,17 @@
+
+from pathlib import Path
+
+from dotenv import load_dotenv
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL
+
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+ROOT_ENV_FILE = PROJECT_ROOT / ".env"
+
+# Load root .env into the process environment.
+# Existing environment variables take precedence.
+load_dotenv(ROOT_ENV_FILE, override=False)
 
 
 class Settings(BaseSettings):
@@ -17,15 +29,16 @@ class Settings(BaseSettings):
     google_client_id: str = ""
     google_client_secret: str = ""
     google_redirect_uri: str = "http://localhost:5000/api/v1/auth/google/callback"
-    # Where the browser goes after a successful login
-    # (the Swagger page for now; change to the frontend URL later)
     post_login_redirect: str = "http://localhost:5000/docs"
 
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_file=ROOT_ENV_FILE,
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
 
     @property
     def database_url(self) -> URL:
-        # URL.create safely handles special characters like # in the password
         return URL.create(
             "postgresql+psycopg2",
             username=self.pg_user,

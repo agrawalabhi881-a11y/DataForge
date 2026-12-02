@@ -6,12 +6,14 @@ from typing import Any, Dict, List, Optional
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
-
+from dotenv import load_dotenv
 from data_acquisition.connectors.base_connector import BaseConnector
 
 logger = logging.getLogger(__name__)
 
 
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+load_dotenv(PROJECT_ROOT / ".env", override=False)
 class GitHubConnector(BaseConnector):
     """
     Connector for searching and downloading eligible dataset files from public GitHub repositories.
