@@ -337,7 +337,11 @@ def process_and_assess(request, acquired):
             "dataframe": pd.DataFrame(),
             "assessment": RealDataAssessment(relevance=0.0),
             "quality_report": {},
-            "processing": {"steps": [], "warnings": warnings},
+            "processing": {
+                "steps": [],
+                "warnings": warnings,
+                "normalization": normalization_reports,
+            },
             "source_files": source_files,
             "warnings": warnings,
         }
