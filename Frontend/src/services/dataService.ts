@@ -120,12 +120,12 @@ export const getDatasetLineage = async (id: number) =>
   (await api.get<DatasetLineage[]>(`/datasets/${id}/lineage`)).data
 
 
-export const downloadDatasetExport = async (id: number) => {
+export const downloadDatasetExport = async (id: number, format: string) => {
   const response = await api.get<Blob>(`/exports/${id}/download`, { responseType: 'blob' })
   const url = URL.createObjectURL(response.data)
   const anchor = document.createElement('a')
   anchor.href = url
-  anchor.download = `dataforge-export-${id}`
+  anchor.download = `dataforge-export-${id}.${format}`
   document.body.appendChild(anchor)
   anchor.click()
   anchor.remove()
