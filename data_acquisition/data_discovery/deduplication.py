@@ -20,28 +20,28 @@ class DatasetDeduplicator:
             return value.strip().rstrip("/")
         return urlunsplit((parts.scheme.lower(), parts.netloc.lower(), parts.path.rstrip("/"), parts.query, ""))
 
-    def _identity(self, candidate: Dict[str, Any]):
+    def _identities(self, candidate: Dict[str, Any]):
         platform = str(candidate.get("platform") or "").strip().lower()
         dataset_id = str(candidate.get("dataset_id") or candidate.get("dataset_identifier") or "").strip().lower()
         source_url = str(candidate.get("source_url") or candidate.get("url") or "").strip()
+        identities = set()
         if dataset_id:
-            return ("id", platform, dataset_id)
+            identities.add(("id", platform, dataset_id))
         if source_url:
-            return ("url", self._normalize_url(source_url))
-        return None
+            identities.add(("url", self._normalize_url(source_url)))
+        return identities
 
     def deduplicate_sources(self, candidate_datasets: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """Deduplicate only on stable source identity; preserve distinct IDs and URLs."""
+        """Deduplicate on stable IDs/URLs; similar titles alone are not proof of identity."""
         self.logger.info("Running identity-based deduplication across %d candidates.", len(candidate_datasets))
         unique_datasets = []
         seen = set()
         for candidate in candidate_datasets:
-            identity = self._identity(candidate)
-            if identity is not None and identity in seen:
-                self.logger.info("Duplicate source identity skipped: %s", identity)
+            identities = self._identities(candidate)
+            if identities and identities.intersection(seen):
+                self.logger.info("Duplicate source identity skipped: %s", identities.intersection(seen))
                 continue
-            if identity is not None:
-                seen.add(identity)
+            seen.update(identities)
             unique_datasets.append(candidate)
         self.logger.info("Deduplication complete. Retained %d unique datasets.", len(unique_datasets))
         return unique_datasets
