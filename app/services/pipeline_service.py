@@ -119,7 +119,18 @@ def _execute(db: Session, request: DatasetRequest) -> None:
     source_rows: dict[str, object] = {}
     runtime = None
 
-    # 1. Discover public datasets and register metadata in the application database.
+    # 1. Parse the natural-language request before source discovery. Explicit API
+    # controls remain authoritative; parsed fields/labels fill or extend the lists.
+    with tracked_stage(db, request.id, "requirement_parsing") as stage:
+        parsing = module_integrations.parse_request_requirements(request)
+        warnings.extend(parsing.get("warnings", []))
+        stage.message = (
+            f"LLM parsing {parsing.get('status')}: "
+            f"{len(parsing.get('inferred_features', []))} feature(s), "
+            f"{len(parsing.get('inferred_labels', []))} label(s) inferred."
+        )
+
+    # 2. Discover public datasets and register metadata in the application database.
     with tracked_stage(db, request.id, "source_discovery") as stage:
         runtime = module_integrations.create_acquisition_runtime()
         candidates = module_integrations.discover_sources(request, runtime)
@@ -128,7 +139,7 @@ def _execute(db: Session, request: DatasetRequest) -> None:
             source_rows[str(candidate.get("source_id"))] = source
         stage.message = f"Discovered {len(candidates)} candidate source(s)."
 
-    # 2. Persist actual acquisition outcomes. Failed downloads are not treated as real data.
+    # 3. Persist actual acquisition outcomes. Failed downloads are not treated as real data.
     with tracked_stage(db, request.id, "acquisition") as stage:
         acquired, acquisition_warnings = module_integrations.acquire_sources(request, candidates, runtime)
         warnings.extend(acquisition_warnings)
@@ -154,7 +165,7 @@ def _execute(db: Session, request: DatasetRequest) -> None:
             ))
         stage.message = f"Acquired {len(acquired_ids)} of {sum(1 for item in candidates if item.get('access_status') == 'eligible')} license-eligible candidate(s)."
 
-    # 3. Run the actual data-engineering loaders, domain processors, deduplication and quality checks.
+    # 4. Run the actual data-engineering loaders, domain processors, deduplication and quality checks.
     with tracked_stage(db, request.id, "data_processing") as stage:
         processed = module_integrations.process_and_assess(request, acquired)
         warnings.extend(processed["warnings"])
@@ -164,7 +175,7 @@ def _execute(db: Session, request: DatasetRequest) -> None:
             f"executed {len(processed['processing'].get('steps', []))} processing step(s)."
         )
 
-    # 4. Decide strategy only after actual acquisition and measured quality.
+    # 5. Decide strategy only after actual acquisition and measured quality.
     with tracked_stage(db, request.id, "strategy_selection") as stage:
         eligible_sources = []
         for item in acquired:
@@ -191,7 +202,7 @@ def _execute(db: Session, request: DatasetRequest) -> None:
         warnings.extend(decision.warnings)
         stage.message = f"{decision.strategy}: " + "; ".join(decision.reasons)[:350]
 
-    # 5. Generate actual synthetic rows using the DataGenerator package.
+    # 6. Generate actual synthetic rows using the DataGenerator package.
     plan = decision.generation_plan
     generate_count = int(plan.records_to_generate) if plan else 0
     if decision.strategy == "synthetic_only":
@@ -244,7 +255,7 @@ def _execute(db: Session, request: DatasetRequest) -> None:
                 f"synthetic record(s) with {generated['generator']}."
             )
 
-    # 6. Persist the exact real/synthetic rows and their provenance.
+    # 7. Persist the exact real/synthetic rows and their provenance.
     with tracked_stage(db, request.id, "dataset_build") as stage:
         real_frame = processed["dataframe"]
         if real_frame is not None and not real_frame.empty:
