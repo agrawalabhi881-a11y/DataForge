@@ -93,7 +93,7 @@ LABEL_ALIASES: dict[str, set[str]] = {
     "url": {"uri", "website", "link", "full_url"},
     "domain": {"hostname", "host", "domain_name"},
     "url_length": {"url_len", "length_url"},
-    "https": {"is_https", "uses_https", "ssl", "https_presence", "has_https"},
+    "https": {"is_https", "uses_https", "ssl", "https_presence", "has_https", "https usage"},
     "has_ip_address": {"ip_address_presence", "ip_address_present", "ip_present", "contains_ip_address", "has_ip"},
     "dot_count": {"number_of_dots", "num_dots", "dots_count", "dotcount"},
     "event_id": {"id", "log_id", "eventid"},
