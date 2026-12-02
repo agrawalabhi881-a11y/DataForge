@@ -171,7 +171,7 @@ def load_dataset(
         metadata = extract_csv_metadata(dataframe, path)
 
     elif extension == ".tsv":
-        dataframe = pd.read_csv(path, sep="\\t", usecols=columns)
+        dataframe = pd.read_csv(path, sep="\t", usecols=columns)
         metadata = {
             "file_name": path.name,
             "file_format": "tsv",
