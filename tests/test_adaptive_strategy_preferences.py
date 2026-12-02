@@ -49,14 +49,15 @@ def test_synthetic_only_preference_forces_all_synthetic():
     assert decision.generation_plan.real_records_to_use == 0
 
 
-def test_synthetic_preferred_uses_synthetic_only():
+def test_synthetic_preferred_uses_mixed_when_real_data_is_eligible():
     decision = select_strategy(
         requirements(data_preference="synthetic_preferred"),
         assessment(),
         sources(),
     )
-    assert decision.strategy == "synthetic_only"
-    assert decision.generation_plan.records_to_generate == 10
+    assert decision.strategy == "real_plus_synthetic"
+    assert decision.generation_plan.records_to_generate == 1
+    assert decision.generation_plan.real_records_to_use == 9
 
 
 def test_real_only_preference_never_creates_a_generation_plan():
