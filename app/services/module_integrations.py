@@ -116,7 +116,7 @@ def _canonicalize_source_columns(dataframe, domain: str):
     if str(root) not in sys.path:
         sys.path.insert(0, str(root))
     try:
-        from llm_schema.mapping import DatasetProfile, deterministic_mapping
+        from llm_schema.mapping import DatasetProfile, compatibility_report, deterministic_mapping
         from llm_schema.mapping.mapper import ColumnProfile
     except Exception:
         logger.exception("Could not load deterministic schema mapper.")
@@ -137,6 +137,7 @@ def _canonicalize_source_columns(dataframe, domain: str):
         ],
     )
     mapping = deterministic_mapping(profile, schema_domain)
+    compatibility = compatibility_report(profile, mapping)
     renamed = dataframe.copy(deep=True)
     applied = []
     warnings = []
@@ -164,6 +165,14 @@ def _canonicalize_source_columns(dataframe, domain: str):
         "mappings": applied,
         "unmapped_columns": mapping.unmapped_columns,
         "ambiguous": mapping.ambiguous,
+        "compatibility": {
+            "matched": [item.model_dump() for item in compatibility.matched],
+            "missing": compatibility.missing,
+            "extra": compatibility.extra,
+            "incompatible": [item.model_dump() for item in compatibility.incompatible],
+            "indeterminate": [item.model_dump() for item in compatibility.indeterminate],
+            "invalid_mappings": [item.model_dump() for item in compatibility.invalid_mappings],
+        },
         "warnings": warnings,
     }
 
