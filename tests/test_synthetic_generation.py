@@ -55,3 +55,42 @@ def test_synthetic_adapter_rejects_unsupported_labels():
 
     with pytest.raises(ValueError, match="Unsupported label"):
         generate_synthetic_records(request, count=1, plan=plan)
+
+def test_phishing_request_label_maps_to_malicious_generation_but_is_preserved():
+    request = SimpleNamespace(
+        id=43,
+        domain="phishing",
+        required_labels=["phishing"],
+        required_features=["url"],
+    )
+    plan = SimpleNamespace(
+        required_labels=["phishing"],
+        class_minimums={"phishing": 3},
+    )
+
+    result = generate_synthetic_records(request, count=3, plan=plan)
+
+    assert result["generated_count"] == 3
+    assert result["label_counts"] == {"phishing": 3}
+    assert set(result["dataframe"]["label"]) == {"phishing"}
+    assert result["validation_report"]["is_valid"] is True
+    assert result["dataframe"]["url"].str.contains("example", case=False).all()
+
+
+def test_synthetic_adapter_accepts_explicit_domain_label_aliases():
+    request = SimpleNamespace(
+        id=44,
+        domain="attack_logs",
+        required_labels=["benign", "attack"],
+        required_features=[],
+    )
+    plan = SimpleNamespace(
+        required_labels=["benign", "attack"],
+        class_minimums={"benign": 1, "attack": 1},
+    )
+
+    result = generate_synthetic_records(request, count=4, plan=plan)
+
+    assert set(result["dataframe"]["label"]) == {"benign", "attack"}
+    assert result["label_counts"] == {"benign": 2, "attack": 2}
+
