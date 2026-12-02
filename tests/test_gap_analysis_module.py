@@ -67,7 +67,7 @@ def test_gap_analysis_reports_class_minimum_shortfall():
         ),
         _eligible_sources(),
     )
-    assert report["class_minimum_counts"] == {"benign": 1}
+    assert report["class_minimum_counts"] == {"malicious": 1}
     assert any(gap["type"] == "class_balance" for gap in report["gaps"])
 
 
