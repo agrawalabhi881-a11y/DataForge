@@ -1,44 +1,47 @@
 import logging
-from typing import List, Dict, Any
-from difflib import SequenceMatcher
+from typing import Any, Dict, List
+from urllib.parse import urlsplit, urlunsplit
 
 logger = logging.getLogger(__name__)
 
+
 class DatasetDeduplicator:
-    """
-    Identifies and removes duplicate or highly overlapping dataset entries
-    discovered across multiple external repositories.
-    """
+    """Remove repeated source identities without dropping distinct same-named datasets."""
 
     def __init__(self, similarity_threshold: float = 0.85):
+        # Kept for constructor compatibility; names alone are not safe identity keys.
         self.similarity_threshold = similarity_threshold
         self.logger = logging.getLogger(self.__class__.__name__)
 
-    def _calculate_similarity(self, name_a: str, name_b: str) -> float:
-        """Calculates string similarity ratio between two dataset titles/references."""
-        return SequenceMatcher(None, name_a.lower(), name_b.lower()).ratio()
+    @staticmethod
+    def _normalize_url(value: str) -> str:
+        parts = urlsplit(value.strip())
+        if not parts.scheme or not parts.netloc:
+            return value.strip().rstrip("/")
+        return urlunsplit((parts.scheme.lower(), parts.netloc.lower(), parts.path.rstrip("/"), parts.query, ""))
+
+    def _identity(self, candidate: Dict[str, Any]):
+        platform = str(candidate.get("platform") or "").strip().lower()
+        dataset_id = str(candidate.get("dataset_id") or candidate.get("dataset_identifier") or "").strip().lower()
+        source_url = str(candidate.get("source_url") or candidate.get("url") or "").strip()
+        if source_url:
+            return ("url", self._normalize_url(source_url))
+        if dataset_id:
+            return ("id", platform, dataset_id)
+        return None
 
     def deduplicate_sources(self, candidate_datasets: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """
-        Filters a list of candidate dataset dictionaries, removing duplicates
-        based on name similarity and source priority.
-        """
-        self.logger.info(f"Running deduplication across {len(candidate_datasets)} candidate datasets...")
+        """Deduplicate only on stable source identity; preserve distinct IDs and URLs."""
+        self.logger.info("Running identity-based deduplication across %d candidates.", len(candidate_datasets))
         unique_datasets = []
-
+        seen = set()
         for candidate in candidate_datasets:
-            is_duplicate = False
-            candidate_name = candidate.get("name", "")
-
-            for unique in unique_datasets:
-                similarity = self._calculate_similarity(candidate_name, unique.get("name", ""))
-                if similarity >= self.similarity_threshold:
-                    self.logger.info(f"Duplicate detected: '{candidate_name}' matches existing '{unique.get('name')}' (Similarity: {similarity:.2f})")
-                    is_duplicate = True
-                    break
-
-            if not is_duplicate:
-                unique_datasets.append(candidate)
-
-        self.logger.info(f"Deduplication complete. Retained {len(unique_datasets)} unique datasets.")
+            identity = self._identity(candidate)
+            if identity is not None and identity in seen:
+                self.logger.info("Duplicate source identity skipped: %s", identity)
+                continue
+            if identity is not None:
+                seen.add(identity)
+            unique_datasets.append(candidate)
+        self.logger.info("Deduplication complete. Retained %d unique datasets.", len(unique_datasets))
         return unique_datasets
