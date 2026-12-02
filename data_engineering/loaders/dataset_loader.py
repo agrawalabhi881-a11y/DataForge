@@ -149,7 +149,7 @@ def load_dataset(
         )
 
     if columns is not None and extension not in {
-        ".csv", ".tsv", ".parquet", ".xlsx", ".xlsm"
+        ".csv", ".tsv", ".json", ".jsonl", ".parquet", ".xlsx", ".xlsm"
     }:
         raise ValueError(
             "Column selection is not supported for this format."
