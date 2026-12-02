@@ -16,6 +16,7 @@ from app.models.quality_report import QualityReport
 from app.schemas.strategy import Requirements, SourceEligibility
 from app.services import module_integrations
 from app.services.synthetic_generation import generate_synthetic_records
+from app.services.lineage_integration import build_lineage_manifest
 
 
 class InvalidStateError(Exception):
@@ -383,6 +384,26 @@ def _execute(db: Session, request: DatasetRequest) -> None:
             {str(k): int(v) for k, v in export_frame["label"].value_counts(dropna=True).items()}
             if "label" in export_frame else {}
         )
+        lineage_manifest = build_lineage_manifest(
+            dataset_id=dataset.dataset_code,
+            dataframe=export_frame,
+            schema_version=dataset.schema_version,
+            acquired_sources=acquired,
+            processing=processed["processing"],
+            merge_report=merge_result.report,
+            quality_report=report,
+            generation={
+                "generated_records": int(generated["generated_count"]) if generated else 0,
+                "generation_method": "rule_based" if generated else None,
+                "generator": generated["generator"] if generated else None,
+                "label_counts": generated["label_counts"] if generated else {},
+                "validation": generated["validation_report"] if generated else None,
+                "privacy": generated["privacy_report"] if generated else None,
+                "mocked": False,
+            },
+            generation_job_id=generation_job.id if generation_job else None,
+            warnings=warnings,
+        )
         db.add(QualityReport(
             dataset_id=dataset.id,
             completeness_score=_score(report, "completeness"),
@@ -392,6 +413,7 @@ def _execute(db: Session, request: DatasetRequest) -> None:
             class_distribution=class_distribution,
             validation_results={
                 "mock": False,
+                "lineage_manifest": lineage_manifest,
                 "quality_report": report,
                 "processing": processed["processing"],
                 "dataset_merge": merge_result.report,
