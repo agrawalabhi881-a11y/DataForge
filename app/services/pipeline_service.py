@@ -1,5 +1,6 @@
 from contextlib import contextmanager
 from datetime import datetime, timezone
+import inspect
 from math import ceil
 from pathlib import Path
 import json
@@ -138,7 +139,16 @@ def _execute(db: Session, request: DatasetRequest) -> None:
 
     # 2. Discover public datasets and register metadata in the application database.
     with tracked_stage(db, request.id, "source_discovery") as stage:
-        runtime = module_integrations.create_acquisition_runtime(db)
+        runtime_factory = module_integrations.create_acquisition_runtime
+        factory_parameters = inspect.signature(runtime_factory).parameters
+        accepts_database = (
+            "db" in factory_parameters
+            or any(
+                parameter.kind == inspect.Parameter.VAR_KEYWORD
+                for parameter in factory_parameters.values()
+            )
+        )
+        runtime = runtime_factory(db) if accepts_database else runtime_factory()
         candidates = module_integrations.discover_sources(request, runtime)
         for candidate in candidates:
             source = module_integrations.persist_source(db, request, candidate)
@@ -430,6 +440,24 @@ def _execute(db: Session, request: DatasetRequest) -> None:
         warnings.extend(final_validation["warnings"])
         warnings.extend(final_validation["errors"])
         quality_status = "validated" if final_validation["passed"] else "failed"
+        if requested_preference == "both":
+            expected_synthetic = ceil(
+                request.record_count * DEFAULT_CONFIG.mixed_synthetic_ratio
+            )
+            expected_real = request.record_count - expected_synthetic
+            actual_real = int(merge_result.report.get("real_records", 0))
+            actual_synthetic = int(merge_result.report.get("synthetic_records", 0))
+            if (
+                actual_real != expected_real
+                or actual_synthetic != expected_synthetic
+            ):
+                warnings.append(
+                    "The requested mixed-data composition was not achieved: "
+                    f"expected {expected_real} real + {expected_synthetic} synthetic "
+                    f"records, got {actual_real} real + {actual_synthetic} synthetic."
+                )
+                if final_validation["passed"]:
+                    quality_status = "needs_review"
 
         visible_features = [
             str(column) for column in export_frame.columns

@@ -1,10 +1,11 @@
 import json
 import logging
+import os
 import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote, urljoin
+from urllib.parse import urlencode, urljoin, urlsplit
 from urllib.request import Request, urlopen
 
 from data_acquisition.connectors.base_connector import BaseConnector
@@ -14,218 +15,291 @@ logger = logging.getLogger(__name__)
 
 
 class OpenDataConnector(BaseConnector):
-    """
-    Connector for querying open data APIs (such as CKAN package_search / package_show)
-    and downloading publicly accessible dataset resources.
-    """
+    """Connector for the current Data.gov Catalog API v4."""
+
+    DEFAULT_BASE_URL = "https://api.gsa.gov/technology/datagov/v4"
 
     def __init__(
         self,
-        base_url: str = "https://catalog.data.gov/api/3/action",
+        base_url: str = DEFAULT_BASE_URL,
         output_dir: str = "data/raw/open_data",
+        api_key: Optional[str] = None,
     ):
         self.base_url = base_url.rstrip("/")
         self.output_dir = Path(output_dir)
         self.output_dir.mkdir(parents=True, exist_ok=True)
+        self.api_key = api_key or os.getenv("DATAFORGE_OPENDATA_API_KEY") or "DEMO_KEY"
+        self._metadata_cache: Dict[str, Dict[str, Any]] = {}
         self.logger = logging.getLogger(self.__class__.__name__)
 
     def _build_headers(self, accept: str = "application/json") -> Dict[str, str]:
         return {
             "Accept": accept,
             "User-Agent": "DataForge-Acquisition-Engine/1.0",
+            "X-Api-Key": self.api_key,
         }
 
     def _request_json(self, url: str) -> Any:
-        request = Request(url, headers=self._build_headers("application/json"))
+        request = Request(url, headers=self._build_headers())
         try:
             with urlopen(request, timeout=30) as response:
-                payload = response.read().decode("utf-8")
-                return json.loads(payload)
+                return json.loads(response.read().decode("utf-8"))
         except HTTPError as exc:
-            self.logger.error(f"HTTP error {exc.code} requesting open data API ({url}): {exc.reason}")
+            self.logger.error(
+                "Data.gov API HTTP error %s for %s: %s",
+                exc.code,
+                url,
+                exc.reason,
+            )
             raise
         except URLError as exc:
-            self.logger.error(f"Network error requesting open data API ({url}): {exc.reason}")
+            self.logger.error("Data.gov API network error for %s: %s", url, exc.reason)
             raise
 
+    @staticmethod
+    def _metadata_from_result(item: Dict[str, Any]) -> Dict[str, Any]:
+        dcat = item.get("dcat") or {}
+        distributions = dcat.get("distribution") or []
+        resources: List[Dict[str, Any]] = []
+        for distribution in distributions:
+            if not isinstance(distribution, dict):
+                continue
+            download_url = distribution.get("downloadURL") or distribution.get("downloadUrl")
+            if not download_url:
+                # accessURL can be a landing page or API endpoint, not necessarily a file.
+                continue
+            resources.append({
+                "id": distribution.get("identifier"),
+                "name": distribution.get("title") or distribution.get("description"),
+                "format": distribution.get("format"),
+                "media_type": distribution.get("mediaType"),
+                "url": download_url,
+            })
+
+        access_level = str(dcat.get("accessLevel") or item.get("accessLevel") or "").strip().lower()
+        access_status = "restricted" if access_level in {"restricted public", "non-public"} else "unknown"
+        license_value = dcat.get("license") or item.get("license")
+        dataset_id = item.get("slug") or item.get("identifier") or ""
+
+        metadata = {
+            "dataset_id": dataset_id,
+            "identifier": item.get("identifier"),
+            "name": item.get("title") or dataset_id,
+            "platform": "OpenData",
+            "source_url": dcat.get("landingPage") or item.get("landingPage") or item.get("harvest_record"),
+            "description": dcat.get("description") or item.get("description") or "",
+            "license": license_value,
+            "license_url": license_value,
+            "access_status": access_status,
+            "resources": resources,
+            "download_urls": [resource["url"] for resource in resources],
+            "formats": sorted({
+                str(resource.get("format") or resource.get("media_type") or "").lower()
+                for resource in resources
+                if resource.get("format") or resource.get("media_type")
+            }),
+            "updated_at": dcat.get("modified") or item.get("last_harvested_date"),
+            "publisher": (
+                (dcat.get("publisher") or {}).get("name")
+                if isinstance(dcat.get("publisher"), dict)
+                else item.get("publisher")
+            ),
+        }
+        return metadata
+
     def authenticate(self) -> bool:
-        """
-        Public open data portals typically do not require authentication for public catalog reads.
-        """
-        self.logger.info(f"OpenDataConnector initialized for endpoint: {self.base_url}")
-        return True
+        """Verify access to the live catalog search endpoint."""
+        try:
+            self._request_json(f"{self.base_url}/search?per_page=1")
+            return True
+        except Exception:
+            self.logger.exception("Data.gov Catalog API authentication/connectivity check failed.")
+            return False
 
     def search(self, query: str, max_results: int = 10) -> List[Dict[str, Any]]:
-        """
-        Searches a CKAN-compatible open data portal using `package_search`.
-        """
-        rows = max(1, min(max_results, 100))
-        url = f"{self.base_url}/package_search?q={quote(query)}&rows={rows}"
-        self.logger.info(f"Searching open data portal '{self.base_url}' for: '{query}'")
-
+        """Search Data.gov v4 and normalize DCAT-US dataset/distribution metadata."""
+        limit = max(1, min(int(max_results), 100))
+        params = urlencode({"q": query, "per_page": limit})
+        url = f"{self.base_url}/search?{params}"
         try:
-            data = self._request_json(url)
-        except Exception as exc:
-            self.logger.error(f"Open data search failed for '{query}': {exc}")
+            payload = self._request_json(url)
+        except Exception:
+            self.logger.exception("Data.gov search failed for query %r.", query)
             return []
 
-        result_block = data.get("result") if isinstance(data, dict) else {}
-        packages = (result_block or {}).get("results", [])[:max_results]
-        results: List[Dict[str, Any]] = []
-
-        for pkg in packages:
-            pkg_id = pkg.get("id") or pkg.get("name") or ""
-            resources = pkg.get("resources") or []
-            download_urls = [
-                res.get("url")
-                for res in resources
-                if isinstance(res, dict) and res.get("url")
-            ]
-            formats = sorted(
-                {
-                    (res.get("format") or "").strip().lower()
-                    for res in resources
-                    if isinstance(res, dict) and (res.get("format") or "").strip()
-                }
-            )
-
-            results.append(
-                {
-                    "dataset_id": pkg_id,
-                    "name": pkg.get("title") or pkg.get("name") or pkg_id,
-                    "platform": "OpenData",
-                    "source_url": pkg.get("url") or f"{self.base_url}/package_show?id={quote(str(pkg_id))}",
-                    "description": pkg.get("notes") or "",
-                    "license": pkg.get("license_title") or pkg.get("license_id"),
-                    "formats": formats,
-                    "download_urls": download_urls,
-                }
-            )
-
-        self.logger.info(f"Open data search returned {len(results)} dataset candidates.")
-        return results
+        results = payload.get("results", []) if isinstance(payload, dict) else []
+        normalized: List[Dict[str, Any]] = []
+        for item in results[:limit]:
+            if not isinstance(item, dict):
+                continue
+            metadata = self._metadata_from_result(item)
+            if not metadata.get("dataset_id"):
+                continue
+            self._metadata_cache[str(metadata["dataset_id"])] = metadata
+            if metadata.get("identifier"):
+                self._metadata_cache[str(metadata["identifier"])] = metadata
+            normalized.append({
+                "dataset_id": metadata["dataset_id"],
+                "name": metadata["name"],
+                "platform": "OpenData",
+                "source_url": metadata["source_url"],
+                "description": metadata["description"],
+                "license": metadata["license"],
+                "license_url": metadata["license_url"],
+                "access_status": metadata["access_status"],
+                "formats": metadata["formats"],
+                "download_urls": metadata["download_urls"],
+                "download_url": metadata["download_urls"][0] if metadata["download_urls"] else None,
+                "updated_at": metadata["updated_at"],
+                "publisher": metadata["publisher"],
+            })
+        self.logger.info("Data.gov v4 returned %d dataset candidates.", len(normalized))
+        return normalized
 
     def get_metadata(self, dataset_id: str) -> Optional[Dict[str, Any]]:
-        """
-        Retrieves dataset metadata via `package_show` for a given package ID or slug.
-        """
+        """Return cached search metadata or resolve a slug/identifier through v4 search."""
         if not dataset_id:
-            self.logger.error("Empty dataset_id provided to OpenDataConnector.get_metadata.")
             return None
+        cached = self._metadata_cache.get(str(dataset_id))
+        if cached:
+            return dict(cached)
 
-        url = f"{self.base_url}/package_show?id={quote(dataset_id)}"
-        self.logger.info(f"Fetching open data metadata for '{dataset_id}'...")
-
+        params = urlencode({"q": str(dataset_id), "per_page": 25})
         try:
-            data = self._request_json(url)
-        except Exception as exc:
-            self.logger.error(f"Failed to fetch open data metadata for '{dataset_id}': {exc}")
+            payload = self._request_json(f"{self.base_url}/search?{params}")
+        except Exception:
+            self.logger.exception("Could not resolve Data.gov dataset %s.", dataset_id)
             return None
 
-        pkg = data.get("result") if isinstance(data, dict) else None
-        if not isinstance(pkg, dict):
-            self.logger.warning(f"No package metadata found for '{dataset_id}'.")
-            return None
+        for item in payload.get("results", []) if isinstance(payload, dict) else []:
+            if not isinstance(item, dict):
+                continue
+            metadata = self._metadata_from_result(item)
+            if str(dataset_id) in {
+                str(metadata.get("dataset_id") or ""),
+                str(metadata.get("identifier") or ""),
+            }:
+                self._metadata_cache[str(metadata["dataset_id"])] = metadata
+                if metadata.get("identifier"):
+                    self._metadata_cache[str(metadata["identifier"])] = metadata
+                return dict(metadata)
+        return None
 
-        resources_out: List[Dict[str, Any]] = []
-        for res in pkg.get("resources") or []:
-            if isinstance(res, dict):
-                resources_out.append(
-                    {
-                        "id": res.get("id"),
-                        "name": res.get("name"),
-                        "format": (res.get("format") or "").strip().lower() or None,
-                        "url": res.get("url"),
-                        "size": res.get("size"),
-                    }
-                )
-
-        return {
-            "dataset_id": pkg.get("id") or pkg.get("name") or dataset_id,
-            "name": pkg.get("title") or pkg.get("name") or dataset_id,
-            "platform": "OpenData",
-            "source_url": pkg.get("url") or url,
-            "description": pkg.get("notes") or "",
-            "license": pkg.get("license_title") or pkg.get("license_id"),
-            "resources": resources_out,
+    @staticmethod
+    def _resource_extension(resource: Dict[str, Any]) -> str:
+        url = str(resource.get("url") or "")
+        extension = Path(urlsplit(url).path).suffix.lower()
+        if extension:
+            return extension
+        value = str(resource.get("format") or resource.get("media_type") or "").lower()
+        aliases = {
+            "csv": ".csv",
+            "text/csv": ".csv",
+            "tsv": ".tsv",
+            "text/tab-separated-values": ".tsv",
+            "jsonl": ".jsonl",
+            "application/x-ndjson": ".jsonl",
+            "ndjson": ".ndjson",
+            "parquet": ".parquet",
+            "application/vnd.apache.parquet": ".parquet",
+            "json": ".json",
+            "application/json": ".json",
+            "zip": ".zip",
+            "application/zip": ".zip",
         }
+        return aliases.get(value, "")
 
-    def download(self, dataset_id: str, filename: Optional[str] = None, max_records: Optional[int] = None) -> Optional[str]:
-        """
-        Downloads a resource file for `dataset_id`.
-        If `dataset_id` starts with http:// or https://, downloads that direct URL;
-        otherwise resolves resource URLs from `get_metadata(dataset_id)` and prefers
-        tabular/structured formats (.csv, .json, .jsonl, .parquet, .tsv, .zip).
-        """
-        target_url: Optional[str] = None
-        safe_folder = re.sub(r"[^A-Za-z0-9_.-]+", "_", dataset_id) or "open_data_item"
-
-        if dataset_id.startswith(("http://", "https://")):
-            target_url = dataset_id
-        else:
-            metadata = self.get_metadata(dataset_id)
-            if not metadata:
-                return None
-
-            preferred_exts = (".csv", ".json", ".jsonl", ".parquet", ".tsv", ".zip")
-            for res in metadata.get("resources") or []:
-                res_url = res.get("url")
-                if not res_url:
-                    continue
-                if filename and filename.lower() in res_url.lower():
-                    target_url = res_url
-                    break
-                if any(res_url.lower().split("?")[0].endswith(ext) for ext in preferred_exts):
-                    target_url = res_url
-                    break
-
-            if not target_url:
-                for res in metadata.get("resources") or []:
-                    if res.get("url"):
-                        target_url = res["url"]
-                        break
-
-        if not target_url:
-            self.logger.warning(f"No downloadable resource URL found for '{dataset_id}'.")
+    def download(
+        self,
+        dataset_id: str,
+        filename: Optional[str] = None,
+        max_records: Optional[int] = None,
+    ) -> Optional[str]:
+        """Download one real Data.gov distribution, optionally stopping at max_records."""
+        metadata = self.get_metadata(dataset_id)
+        if not metadata:
+            self.logger.warning("No Data.gov metadata found for %s.", dataset_id)
             return None
 
+        resources = metadata.get("resources") or []
+        if filename:
+            matching = [
+                resource for resource in resources
+                if filename.casefold() in str(resource.get("name") or resource.get("url") or "").casefold()
+            ]
+            if matching:
+                resources = matching
+
+        if max_records is not None:
+            supported = {".csv", ".tsv", ".jsonl", ".ndjson"}
+            resources = [
+                resource for resource in resources
+                if self._resource_extension(resource) in supported
+            ]
+            if not resources:
+                raise ValueError(
+                    "Data.gov dataset has no CSV, TSV, or JSONL distribution for bounded acquisition."
+                )
+        else:
+            priority = {".csv": 0, ".parquet": 1, ".jsonl": 2, ".json": 3, ".tsv": 4, ".zip": 5}
+            resources = sorted(
+                resources,
+                key=lambda resource: priority.get(self._resource_extension(resource), 99),
+            )
+
+        if not resources:
+            self.logger.warning("Data.gov dataset %s has no direct downloadable distributions.", dataset_id)
+            return None
+
+        resource = resources[0]
+        target_url = str(resource["url"])
         resolved_url = urljoin(self.base_url + "/", target_url)
+        extension = self._resource_extension(resource)
+        raw_name = Path(urlsplit(resolved_url).path).name or str(resource.get("name") or "dataset_resource")
+        if not Path(raw_name).suffix and extension:
+            raw_name += extension
+        clean_name = re.sub(r"[^A-Za-z0-9_.-]+", "_", raw_name)
+        if max_records is not None:
+            path = Path(clean_name)
+            clean_name = f"{path.stem}_first_{int(max_records)}{path.suffix}"
+        safe_folder = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(dataset_id)) or "open_data_item"
         target_dir = self.output_dir / safe_folder
         target_dir.mkdir(parents=True, exist_ok=True)
-
-        raw_name = filename or Path(resolved_url.split("?")[0]).name or "dataset_resource"
-        clean_name = re.sub(r"[^A-Za-z0-9_.-]+", "_", raw_name)
         output_file = target_dir / clean_name
 
-        self.logger.info(
-            "Downloading open data resource from '%s' (record limit: %s)",
-            resolved_url,
-            max_records,
-        )
         try:
             download_resource(
                 resolved_url,
                 output_file,
-                headers=self._build_headers("*/*"),
+                headers={"User-Agent": "DataForge-Acquisition-Engine/1.0", "Accept": "*/*"},
                 max_records=max_records,
-                timeout=60,
+                timeout=120,
                 chunk_size=8192,
             )
             return str(output_file)
         except ValueError:
             output_file.unlink(missing_ok=True)
             raise
-        except Exception as exc:
-            self.logger.error(f"Failed to download open data resource '{resolved_url}': {exc}")
+        except Exception:
+            self.logger.exception("Data.gov distribution download failed: %s", resolved_url)
             output_file.unlink(missing_ok=True)
             return None
 
-    def download_dataset(self, dataset_ref: str, filename: Optional[str] = None) -> Optional[str]:
-        """Compatibility wrapper matching earlier connector naming."""
-        return self.download(dataset_id=dataset_ref, filename=filename)
+    def download_dataset(
+        self,
+        dataset_ref: str,
+        filename: Optional[str] = None,
+        max_records: Optional[int] = None,
+    ) -> Optional[str]:
+        return self.download(dataset_id=dataset_ref, filename=filename, max_records=max_records)
 
     def fetch_datasets(self, query: str, max_results: int = 10) -> List[Dict[str, Any]]:
         return self.search(query=query, max_results=max_results)
 
-    def download_data(self, dataset_id: str, filename: Optional[str] = None) -> Optional[str]:
-        return self.download(dataset_id=dataset_id, filename=filename)
+    def download_data(
+        self,
+        dataset_id: str,
+        filename: Optional[str] = None,
+        max_records: Optional[int] = None,
+    ) -> Optional[str]:
+        return self.download(dataset_id=dataset_id, filename=filename, max_records=max_records)

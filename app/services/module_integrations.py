@@ -193,7 +193,7 @@ def create_acquisition_runtime(db=None):
         "github": GitHubConnector(),
         "uci": UCIConnector(),
         "opendata": OpenDataConnector(base_url=os.getenv(
-            "DATAFORGE_OPENDATA_API", "https://catalog.data.gov/api/3/action"
+            "DATAFORGE_OPENDATA_API", "https://api.gsa.gov/technology/datagov/v4"
         )),
     }
     registry = SourceRegistry()

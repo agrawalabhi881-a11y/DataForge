@@ -46,7 +46,7 @@ jobs:
       - name: Run backend tests
         run: pytest -q
 
-      - name: Verify bounded acquisition against live UCI source
+      - name: Verify bounded UCI acquisition and Data.gov discovery against live sources
         env:
           DATAFORGE_RUN_LIVE_SOURCE_TESTS: "1"
         run: pytest -q tests/test_live_uci_acquisition.py

@@ -30,6 +30,8 @@ class LicenseChecker:
         "apache license version 2.0": "apache-2.0",
         "cc by 4.0": "cc-by-4.0",
         "creative commons attribution 4.0": "cc-by-4.0",
+        "https creativecommons org publicdomain zero 1 0": "cc0-1.0",
+        "https creativecommons org licenses by 4 0": "cc-by-4.0",
         "odc by 1.0": "odc-by-1.0",
         "open data commons attribution license 1.0": "odc-by-1.0",
     }

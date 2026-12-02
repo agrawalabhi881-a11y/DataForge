@@ -11,6 +11,7 @@ from data_acquisition.ingestion.raw_storage import RawStorageManager
 from data_acquisition.metadata.provenance import ProvenanceTracker
 from data_acquisition.metadata.source_registry import SourceRegistry
 from data_acquisition.services.acquisition_service import AcquisitionService
+from data_acquisition.connectors.open_data_connector import OpenDataConnector
 
 
 @pytest.mark.skipif(
@@ -64,3 +65,18 @@ def test_live_uci_acquisition_stops_after_requested_record_count(tmp_path):
     assert provenance["metadata"]["requested_record_limit"] == 17
     assert provenance["metadata"]["records_acquired"] == 17
     assert provenance["metadata"]["acquisition_mode"] == "record_limited_stream"
+
+
+@pytest.mark.skipif(
+    os.getenv("DATAFORGE_RUN_LIVE_SOURCE_TESTS") != "1",
+    reason="Set DATAFORGE_RUN_LIVE_SOURCE_TESTS=1 to run live source integration tests.",
+)
+def test_live_datagov_v4_search_returns_real_catalog_metadata(tmp_path):
+    connector = OpenDataConnector(output_dir=str(tmp_path / "datagov-downloads"))
+
+    candidates = connector.search("cybersecurity", max_results=3)
+
+    assert candidates
+    assert all(item.get("platform") == "OpenData" for item in candidates)
+    assert all(item.get("dataset_id") and item.get("name") for item in candidates)
+    assert all(item.get("access_status") in {"unknown", "restricted"} for item in candidates)
