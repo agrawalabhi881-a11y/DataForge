@@ -391,6 +391,14 @@ def _execute(db: Session, request: DatasetRequest) -> None:
                 "quality_report": report,
                 "processing": processed["processing"],
                 "source_files": processed["source_files"],
+                "requirement_parsing": {
+                    "status": parsing.get("status"),
+                    "inferred_features": parsing.get("inferred_features", []),
+                    "inferred_labels": parsing.get("inferred_labels", []),
+                    "missing_fields": parsing.get("missing_fields", []),
+                    "data_preference": parsing.get("data_preference"),
+                    "allow_synthetic_fallback": parsing.get("allow_synthetic_fallback"),
+                },
                 "synthetic_generation": {
                     "mocked": False,
                     "planned_records": generate_count,
