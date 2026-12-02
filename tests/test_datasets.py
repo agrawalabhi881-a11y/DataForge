@@ -23,6 +23,10 @@ def test_export(api, finished):
     assert r.status_code == 201
     assert r.json()["status"] == "completed"
     assert r.json()["export_location"].endswith(".csv")
+    export_id = r.json()["id"]
+    download = api.get(f"/api/v1/exports/{export_id}/download")
+    assert download.status_code == 200
+    assert b"url" in download.content
 
     assert api.post(f"/api/v1/datasets/{did}/exports", json={"file_format": "pdf"}).status_code == 422
     assert len(api.get(f"/api/v1/datasets/{did}/exports").json()) == 1
@@ -49,4 +53,5 @@ def test_other_user_gets_404(api, login, users, finished):
     assert api.get(f"/api/v1/datasets/{did}").status_code == 404
     assert api.get(f"/api/v1/datasets/{did}/quality").status_code == 404
     assert api.get(f"/api/v1/exports/{export_id}").status_code == 404
+    assert api.get(f"/api/v1/exports/{export_id}/download").status_code == 404
     assert api.get("/api/v1/datasets").json() == []
