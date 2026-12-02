@@ -1,5 +1,6 @@
 import logging
 import time
+from pathlib import Path
 from typing import Any, Dict, Optional
 
 from data_acquisition.connectors.base_connector import BaseConnector
@@ -13,11 +14,7 @@ logger = logging.getLogger(__name__)
 
 
 class AcquisitionService:
-    """
-    Service interface exposed to the backend (Person 2) for acquiring datasets
-    either via a direct download URL or through a registered connector, validating
-    files, preserving raw storage and provenance, and tracking job status.
-    """
+    """Acquire, validate, preserve, checksum, and register real source files."""
 
     def __init__(
         self,
@@ -38,7 +35,50 @@ class AcquisitionService:
         self.logger = logging.getLogger(self.__class__.__name__)
 
     def register_connector(self, name: str, connector: BaseConnector) -> None:
-        self.connectors[name] = connector
+        self.connectors[name.strip().lower()] = connector
+
+    def _find_source(self, dataset_id: str) -> Optional[Dict[str, Any]]:
+        source = self.registry.get_source(dataset_id)
+        if source:
+            return source
+        for item in self.registry.list_sources():
+            identifiers = {
+                str(item.get("dataset_identifier") or ""),
+                str(item.get("dataset_id") or ""),
+                str(item.get("source_url") or ""),
+            }
+            if dataset_id in identifiers:
+                return item
+        return None
+
+    def _resolve_connector(self, platform_key: str) -> Optional[BaseConnector]:
+        key = (platform_key or "").strip().lower().replace("_", "").replace("-", "")
+        if not key:
+            return None
+        aliases = {
+            "github": {"github"},
+            "uci": {"uci"},
+            "opendata": {"opendata", "ckan"},
+        }
+        accepted = aliases.get(key, {key})
+        for name, connector in self.connectors.items():
+            normalized = name.strip().lower().replace("_", "").replace("-", "")
+            if normalized in accepted:
+                return connector
+        return None
+
+    @staticmethod
+    def _safe_filename(filename: Optional[str]) -> Optional[str]:
+        if filename is None:
+            return None
+        # Treat both Windows and POSIX separators as path boundaries.
+        name = str(filename).replace("\\\\", "/").split("/")[-1].strip()
+        if name in {"", ".", ".."}:
+            raise ValueError("filename must be a plain file name, not a path.")
+        safe = "".join(ch if ch.isalnum() or ch in "._-" else "_" for ch in name)
+        if safe in {"", ".", ".."}:
+            raise ValueError("filename contains no usable characters.")
+        return safe
 
     def acquire_dataset(
         self,
@@ -50,29 +90,23 @@ class AcquisitionService:
         expected_sha256: Optional[str] = None,
         extract_archives: bool = False,
     ) -> Dict[str, Any]:
-        """
-        Triggers dataset acquisition for a registered `source_id` or `dataset_identifier`.
-        Returns a job status dictionary containing `job_id`, `source_id`, `status`,
-        `storage_uri`, and `error` (if failed).
-        """
-        source_record = self.registry.get_source(dataset_id)
-        if not source_record:
-            for item in self.registry.list_sources():
-                if item.get("dataset_identifier") == dataset_id:
-                    source_record = item
-                    break
-
+        """Acquire a registered source by source ID, dataset ID, or direct file URL."""
+        safe_filename = self._safe_filename(filename)
+        source_record = self._find_source(dataset_id)
         source_id = source_record["source_id"] if source_record else self.registry.register_source(
             {
                 "dataset_name": dataset_id,
                 "dataset_identifier": dataset_id,
                 "domain": domain,
                 "source_url": download_url,
+                "platform": connector_name,
             }
         )
         resolved_domain = domain or (source_record or {}).get("domain")
-        resolved_url = download_url or (source_record or {}).get("source_url")
-        resolved_platform = (connector_name or (source_record or {}).get("platform") or "").lower()
+        resolved_url = download_url or (source_record or {}).get("download_url")
+        resolved_platform = (
+            connector_name or (source_record or {}).get("platform") or ""
+        ).lower()
 
         job_id = f"acq_{source_id}_{int(time.time() * 1000)}"
         job_info: Dict[str, Any] = {
@@ -81,95 +115,117 @@ class AcquisitionService:
             "status": "pending",
             "storage_uri": None,
             "checksum": None,
+            "provenance_uri": None,
+            "file_size_bytes": None,
             "error": None,
         }
         self._jobs[job_id] = job_info
-
         self.registry.update_download_status(source_id, status="downloading")
         job_info["status"] = "downloading"
 
+        downloaded_file: Optional[str] = None
         try:
-            stored_path_str: Optional[str] = None
-            checksum: Optional[str] = None
-
             connector = self._resolve_connector(resolved_platform)
-            # Prefer platform connectors: repository/catalog URLs are metadata pages,
-            # not downloadable dataset files (e.g. GitHub repository HTML).
-            dl_fn = (
+            download_fn = (
                 getattr(connector, "download", None)
                 or getattr(connector, "download_dataset", None)
             ) if connector else None
 
-            if callable(dl_fn):
-                target_ref = (source_record or {}).get("dataset_identifier") or dataset_id
-                downloaded_file = dl_fn(target_ref, filename=filename) if filename else dl_fn(target_ref)
+            if callable(download_fn):
+                target_ref = (
+                    (source_record or {}).get("dataset_identifier")
+                    or (source_record or {}).get("dataset_id")
+                    or dataset_id
+                )
+                downloaded_file = (
+                    download_fn(target_ref, filename=safe_filename)
+                    if safe_filename else download_fn(target_ref)
+                )
                 if not downloaded_file:
                     raise RuntimeError(f"Connector download returned no file for '{target_ref}'.")
+                source_path = Path(downloaded_file)
+                if not source_path.exists() or not source_path.is_file():
+                    raise FileNotFoundError("Connector returned a path that is not an existing file.")
                 raw_stored = self.raw_storage.store_raw_file(
-                    source_file=downloaded_file,
+                    source_file=source_path,
                     domain=resolved_domain,
                     source_id=source_id,
-                    target_filename=filename,
+                    target_filename=safe_filename,
                 )
-                stored_path_str = str(raw_stored)
-                checksum = self.download_manager.compute_sha256(raw_stored)
+                stored_path = Path(raw_stored)
+                checksum = self.download_manager.compute_sha256(stored_path)
             elif resolved_url and resolved_url.startswith(("http://", "https://")):
-                dl_result = self.download_manager.download_file(
+                result = self.download_manager.download_file(
                     url=resolved_url,
                     source_id=source_id,
                     domain=resolved_domain,
-                    filename=filename,
+                    filename=safe_filename,
                     expected_sha256=expected_sha256,
                     extract_archives=extract_archives,
                 )
-                if dl_result.get("status") != "completed" or not dl_result.get("storage_uri"):
-                    raise RuntimeError(dl_result.get("error") or "Download did not complete.")
-                stored_path_str = dl_result["storage_uri"]
-                checksum = dl_result.get("checksum")
+                if result.get("status") != "completed" or not result.get("storage_uri"):
+                    raise RuntimeError(result.get("error") or "Download did not complete.")
+                stored_path = Path(result["storage_uri"])
+                checksum = result.get("checksum")
             else:
                 raise ValueError(
-                    f"No direct HTTP download_url or matching connector available for '{dataset_id}'."
+                    f"No direct HTTP download URL or matching connector available for '{dataset_id}'."
                 )
 
-            validate_fn = getattr(self.validator, "validate_file", None) or getattr(self.validator, "validate", None)
-            if callable(validate_fn):
-                is_valid = validate_fn(stored_path_str)
-                if is_valid is False:
-                    raise ValueError(f"Downloaded file failed validation: '{stored_path_str}'.")
+            validate_fn = (
+                getattr(self.validator, "validate_file", None)
+                or getattr(self.validator, "validate", None)
+            )
+            if not callable(validate_fn):
+                raise RuntimeError("No file validation function is configured.")
+            if validate_fn(str(stored_path)) is not True:
+                raise ValueError(f"Downloaded file failed validation: '{stored_path}'.")
+
+            file_size = stored_path.stat().st_size
+            provenance_uri = None
+            try:
+                provenance_uri = self.provenance.record_provenance(
+                    dataset_name=(source_record or {}).get("dataset_name") or dataset_id,
+                    source_platform=resolved_platform or "direct_url",
+                    file_path=str(stored_path),
+                    additional_metadata={
+                        "source_id": source_id,
+                        "source_url": (source_record or {}).get("source_url") or resolved_url,
+                        "license": (source_record or {}).get("license"),
+                        "sha256": checksum,
+                    },
+                )
+            except Exception:
+                self.logger.exception("Provenance recording failed after successful acquisition.")
 
             self.registry.update_download_status(
                 source_id=source_id,
                 status="completed",
-                storage_uri=stored_path_str,
+                storage_uri=str(stored_path),
                 checksum=checksum,
             )
-            job_info["status"] = "completed"
-            job_info["storage_uri"] = stored_path_str
-            job_info["checksum"] = checksum
-            job_info["error"] = None
+            self.registry.update_source(source_id, {
+                "file_size_bytes": file_size,
+                "provenance_uri": provenance_uri,
+            })
+            job_info.update({
+                "status": "completed",
+                "storage_uri": str(stored_path),
+                "checksum": checksum,
+                "provenance_uri": provenance_uri,
+                "file_size_bytes": file_size,
+                "error": None,
+            })
             return dict(job_info)
 
         except Exception as exc:
-            err_msg = str(exc)
-            self.logger.error(f"Acquisition failed for source_id='{source_id}': {err_msg}")
-            self.registry.update_download_status(
-                source_id=source_id,
-                status="failed",
-                error=err_msg,
-            )
-            job_info["status"] = "failed"
-            job_info["error"] = err_msg
+            error = str(exc)
+            self.logger.error("Acquisition failed for source_id='%s': %s", source_id, error)
+            self.registry.update_download_status(source_id, status="failed", error=error)
+            job_info.update({"status": "failed", "error": error})
             return dict(job_info)
 
-    def _resolve_connector(self, platform_key: str) -> Optional[BaseConnector]:
-        if not platform_key:
-            return next(iter(self.connectors.values()), None)
-        for name, conn in self.connectors.items():
-            if platform_key in name.lower():
-                return conn
-        return None
-
     def get_acquisition_status(self, job_id: str) -> Optional[Dict[str, Any]]:
-        """Returns the current status record for an acquisition job."""
+        """Returns a copy of the current acquisition job state."""
         job = self._jobs.get(job_id)
         return dict(job) if job else None
