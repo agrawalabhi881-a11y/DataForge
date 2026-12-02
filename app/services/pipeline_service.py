@@ -194,6 +194,12 @@ def _execute(db: Session, request: DatasetRequest) -> None:
                 record_count=request.record_count,
                 required_features=request.required_features,
                 required_labels=request.required_labels,
+                data_preference=parsing.get("data_preference") or "real_preferred",
+                allow_synthetic_fallback=(
+                    parsing.get("allow_synthetic_fallback")
+                    if parsing.get("allow_synthetic_fallback") is not None
+                    else True
+                ),
             ),
             assessment,
             eligible_sources,
