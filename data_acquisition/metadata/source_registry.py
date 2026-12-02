@@ -71,9 +71,10 @@ class SourceRegistry:
         source_url = source_record.get("source_url")
 
         for sid, existing in self._sources.items():
+            existing_id = existing.get("dataset_id") or existing.get("dataset_identifier")
             same_id_and_platform = (
                 dataset_id
-                and existing.get("dataset_id") == dataset_id
+                and existing_id == dataset_id
                 and (not platform or not existing.get("platform") or existing.get("platform") == platform)
             )
             same_url = source_url and existing.get("source_url") == source_url
@@ -107,9 +108,14 @@ class SourceRegistry:
             "record_count": payload.get("record_count"),
             "features": payload.get("features") if payload.get("features") is not None else [],
             "format": payload.get("format"),
+            "formats": payload.get("formats") if payload.get("formats") is not None else [],
+            "description": payload.get("description") or "",
+            "candidate_files": payload.get("candidate_files") or [],
+            "download_urls": payload.get("download_urls") or [],
             "license": payload.get("license"),
             "access_status": payload.get("access_status") or "unknown",
             "access_conditions": payload.get("access_conditions"),
+            "updated_at_source": payload.get("updated_at"),
             "download_status": payload.get("download_status") or "pending",
             "acquisition_method": payload.get("acquisition_method"),
             "storage_uri": payload.get("storage_uri"),
