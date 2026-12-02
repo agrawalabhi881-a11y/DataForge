@@ -72,7 +72,7 @@ class AcquisitionService:
         if filename is None:
             return None
         # Treat both Windows and POSIX separators as path boundaries.
-        name = str(filename).replace("\\\\", "/").split("/")[-1].strip()
+        name = str(filename).replace("\\", "/").split("/")[-1].strip()
         if name in {"", ".", ".."}:
             raise ValueError("filename must be a plain file name, not a path.")
         safe = "".join(ch if ch.isalnum() or ch in "._-" else "_" for ch in name)
