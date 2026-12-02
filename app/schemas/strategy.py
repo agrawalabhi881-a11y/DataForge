@@ -16,6 +16,8 @@ class Requirements(BaseModel):
     record_count: int = Field(gt=0)
     required_features: list[str] = Field(default_factory=list)
     required_labels: list[str] = Field(default_factory=list)
+    data_preference: Literal["real_only", "synthetic_only", "real_preferred", "synthetic_preferred", "both"] = "real_preferred"
+    allow_synthetic_fallback: bool = True
 
 
 class SourceEligibility(BaseModel):
