@@ -15,5 +15,11 @@ def assess_consistency(df: pd.DataFrame, allowed_values: dict | None = None) -> 
             raise ValueError(f"Missing consistency column: {col}")
     violations = {col: int((df[col].notna() & ~df[col].isin(values)).sum()) for col, values in allowed_values.items()}
     checked = sum(int(df[col].notna().sum()) for col in allowed_values)
-    return {"score": round(100 * (checked - sum(violations.values())) / checked, 2) if checked else 100.0,
-            "violations_by_column": violations, "checked_values": checked}
+    assessed = bool(allowed_values) and checked > 0
+    return {
+        "score": round(100 * (checked - sum(violations.values())) / checked, 2) if assessed else None,
+        "status": "assessed" if assessed else "not_assessed",
+        "checked_values": checked,
+        "violations_by_column": violations,
+        "record_count": len(df),
+    }
