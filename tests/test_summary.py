@@ -9,7 +9,7 @@ def test_summary_before_run(api, make_project, make_request):
 
 def test_summary_after_run(api, finished):
     body = api.get(f"/api/v1/requests/{finished.request_id}/summary").json()
-    assert len(body["stages"]) == 6
+    assert len(body["stages"]) == 7
     assert body["dataset"] is not None
     assert body["quality_report"] is not None
     assert len(body["lineage"]) == 2
