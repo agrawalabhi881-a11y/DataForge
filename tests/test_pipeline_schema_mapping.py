@@ -45,3 +45,55 @@ def test_tsv_loader_uses_tab_delimiter(tmp_path):
         "user_id": "U1",
         "activity_type": "login",
     }
+
+
+
+def test_schema_mapping_supports_all_four_dataforge_domains():
+    cases = [
+        (
+            "attack_logs",
+            {"src_ip": ["192.0.2.1"], "dst_port": [443]},
+            {"source_ip", "destination_port"},
+        ),
+        (
+            "vulnerable_code",
+            {"source_code": ["print('hello')"], "lang": ["python"]},
+            {"code_snippet", "programming_language"},
+        ),
+        (
+            "user_behavior",
+            {"uid": ["u-1"], "action_type": ["login"]},
+            {"user_id", "activity_type"},
+        ),
+    ]
+
+    for domain, columns, expected in cases:
+        mapped, report = _canonicalize_source_columns(pd.DataFrame(columns), domain)
+        assert expected.issubset(set(mapped.columns))
+        assert expected.issubset({item["target"] for item in report["mappings"]})
+
+
+def test_schema_mapping_reports_type_compatibility():
+    source = pd.DataFrame({
+        "website": ["https://example.com"],
+        "url_length": [19],
+    })
+
+    _, report = _canonicalize_source_columns(source, "phishing")
+
+    compatibility = report["compatibility"]
+    assert "url" in {item["field"] for item in compatibility["matched"]}
+    assert "url_length" in {item["field"] for item in compatibility["matched"]}
+    assert compatibility["invalid_mappings"] == []
+
+
+def test_schema_mapping_preserves_ambiguous_columns_without_guessing():
+    source = pd.DataFrame({
+        "src_ip": ["192.0.2.1"],
+        "source_address": ["192.0.2.2"],
+    })
+
+    mapped, report = _canonicalize_source_columns(source, "attack_logs")
+
+    assert "source_ip" not in mapped.columns
+    assert set(report["ambiguous"]) == {"source_address", "src_ip"}
