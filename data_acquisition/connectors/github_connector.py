@@ -182,7 +182,19 @@ class GitHubConnector(BaseConnector):
             if not candidates:
                 self.logger.warning(f"No candidate data files found in '{dataset_id}'.")
                 return None
-            target_path_in_repo = candidates[0]
+            # Prefer common tabular formats over archives or arbitrary tree order.
+            priority = {".csv": 0, ".parquet": 1, ".jsonl": 2, ".json": 3, ".tsv": 4, ".zip": 5}
+            target_path_in_repo = sorted(
+                candidates,
+                key=lambda item: (
+                    priority.get(Path(item).suffix.lower(), 99),
+                    len(Path(item).parts),
+                    item.lower(),
+                ),
+            )[0]
+
+        if target_path_in_repo.startswith(("/", "\\\\")) or ".." in Path(target_path_in_repo).parts:
+            raise ValueError("filename must be a safe path inside the GitHub repository.")
 
         owner, repo = dataset_id.split("/", 1)
         branch = metadata.get("default_branch", "main")
