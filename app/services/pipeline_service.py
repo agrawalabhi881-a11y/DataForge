@@ -119,6 +119,30 @@ def _write_dataset(frame, dataset_code: str, output_format: str) -> str | None:
     return path.as_posix()
 
 
+def _prepare_export_frame(output_frame):
+    """Expose record-level provenance while removing internal pipeline columns."""
+    export_frame = output_frame.copy()
+    provenance_columns = {
+        "_dataforge_source_type": "dataforge_record_source",
+        "_dataforge_source_id": "dataforge_source_id",
+        "_dataforge_source_platform": "dataforge_source_platform",
+        "_dataforge_dataset_id": "dataforge_source_dataset_id",
+    }
+    for internal_name, export_name in provenance_columns.items():
+        if internal_name in export_frame.columns:
+            if export_name in export_frame.columns:
+                raise ValueError(
+                    f"Cannot export provenance: column '{export_name}' already exists."
+                )
+            export_frame[export_name] = export_frame[internal_name]
+
+    internal_columns = [
+        column for column in export_frame.columns
+        if column.startswith("_dataforge_")
+    ]
+    return export_frame.drop(columns=internal_columns, errors="ignore")
+
+
 def _execute(db: Session, request: DatasetRequest) -> None:
     warnings: list[str] = []
     candidates: list[dict] = []
@@ -353,12 +377,30 @@ def _execute(db: Session, request: DatasetRequest) -> None:
                 not real_frame.empty
                 and request.domain in {"phishing", "phishing_urls"}
             ):
+                required_labels = {
+                    str(value).strip().casefold()
+                    for value in (request.required_labels or [])
+                }
                 if "normalized_label" not in real_frame.columns:
-                    raise ValueError(
-                        "Cannot build phishing dataset: real records are "
-                        "missing normalized_label. Refusing to mix "
-                        "incompatible label schemas."
-                    )
+                    if "label" not in real_frame.columns:
+                        raise ValueError(
+                            "Cannot build phishing dataset: real records have "
+                            "neither normalized_label nor a source label column."
+                        )
+                    if real_frame["label"].isna().any():
+                        raise ValueError(
+                            "Cannot normalize phishing labels: source records "
+                            "contain missing label values."
+                        )
+                    source_labels = real_frame["label"].astype(str).str.strip().str.casefold()
+                    observed_source_labels = set(source_labels.unique())
+                    if not required_labels or not observed_source_labels.issubset(required_labels):
+                        raise ValueError(
+                            "Real source labels are not already in the requested "
+                            "canonical label vocabulary. A source-specific label "
+                            "mapping is required before mixing datasets."
+                        )
+                    real_frame["normalized_label"] = source_labels
 
                 if real_frame["normalized_label"].isna().any():
                     raise ValueError(
@@ -378,11 +420,9 @@ def _execute(db: Session, request: DatasetRequest) -> None:
                         "exists in the real dataset."
                     )
 
-                canonical_labels = real_frame["normalized_label"].astype(str)
-                required_labels = {
-                    str(value).casefold()
-                    for value in (request.required_labels or [])
-                }
+                canonical_labels = (
+                    real_frame["normalized_label"].astype(str).str.strip().str.casefold()
+                )
                 observed_labels = {
                     value.casefold()
                     for value in canonical_labels.unique()
@@ -431,14 +471,8 @@ def _execute(db: Session, request: DatasetRequest) -> None:
             source_type = "real"
         actual_count = len(output_frame)
 
-        # Keep internal routing columns out of the user's exported dataset.
-        export_frame = output_frame.drop(
-            columns=[
-                column for column in output_frame.columns
-                if column.startswith("_dataforge_")
-            ],
-            errors="ignore",
-        )
+        # Keep record-level real/synthetic provenance in the user export.
+        export_frame = _prepare_export_frame(output_frame)
         report = module_integrations.assess_output_quality(
             request, export_frame, processed.get("validity_rules", {})
         )
@@ -474,6 +508,11 @@ def _execute(db: Session, request: DatasetRequest) -> None:
                 )
                 if final_validation["passed"]:
                     quality_status = "needs_review"
+
+        report["quality_status"] = quality_status
+        report["warnings"] = list(dict.fromkeys(
+            list(report.get("warnings") or []) + warnings
+        ))
 
         visible_features = [
             str(column) for column in export_frame.columns

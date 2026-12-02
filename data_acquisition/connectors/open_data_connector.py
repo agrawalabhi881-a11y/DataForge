@@ -77,7 +77,7 @@ class OpenDataConnector(BaseConnector):
             })
 
         access_level = str(dcat.get("accessLevel") or item.get("accessLevel") or "").strip().lower()
-        access_status = "restricted" if access_level in {"restricted public", "non-public"} else "unknown"
+        access_status = "unknown" if access_level == "public" else "restricted"
         license_value = dcat.get("license") or item.get("license")
         dataset_id = item.get("slug") or item.get("identifier") or ""
 
@@ -133,7 +133,9 @@ class OpenDataConnector(BaseConnector):
             if not isinstance(item, dict):
                 continue
             metadata = self._metadata_from_result(item)
-            if not metadata.get("dataset_id"):
+            if not metadata.get("dataset_id") or not metadata.get("resources"):
+                # Catalog records without a direct downloadable distribution are
+                # metadata-only and cannot satisfy DataForge's dataset acquisition.
                 continue
             self._metadata_cache[str(metadata["dataset_id"])] = metadata
             if metadata.get("identifier"):

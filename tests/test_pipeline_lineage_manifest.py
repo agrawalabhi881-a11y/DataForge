@@ -1,6 +1,7 @@
 import pandas as pd
 
 from app.services.lineage_integration import build_lineage_manifest
+from app.services.pipeline_service import _prepare_export_frame
 
 
 def test_lineage_manifest_tracks_real_sources_and_content_version():
@@ -51,3 +52,24 @@ def test_lineage_manifest_records_synthetic_batch_and_is_json_safe():
     assert manifest["lineage"]["sources"][0]["source_type"] == "synthetic"
     assert any(event["operation"] == "synthetic_generation" for event in manifest["lineage"]["events"])
     assert manifest["version"]["lineage_fingerprint"] == manifest["lineage_fingerprint"]
+
+
+def test_export_keeps_record_level_real_synthetic_provenance():
+    frame = pd.DataFrame({
+        "url": ["https://real.example", "https://synthetic.example"],
+        "_dataforge_source_type": ["real", "synthetic"],
+        "_dataforge_source_id": ["SRC_001", None],
+        "_dataforge_source_platform": ["uci", None],
+        "_dataforge_dataset_id": ["967", None],
+        "generation_method": [None, "rule_based"],
+    })
+
+    exported = _prepare_export_frame(frame)
+
+    assert exported["dataforge_record_source"].tolist() == ["real", "synthetic"]
+    assert exported["dataforge_source_id"].iloc[0] == "SRC_001"
+    assert pd.isna(exported["dataforge_source_id"].iloc[1])
+    assert exported["dataforge_source_platform"].iloc[0] == "uci"
+    assert exported["dataforge_source_dataset_id"].iloc[0] == "967"
+    assert exported["generation_method"].iloc[1] == "rule_based"
+    assert not any(column.startswith("_dataforge_") for column in exported.columns)

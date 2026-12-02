@@ -77,6 +77,7 @@ def test_live_datagov_v4_search_returns_real_catalog_metadata(tmp_path):
     candidates = connector.search("cybersecurity", max_results=3)
 
     assert candidates
+    assert all(item.get("download_urls") for item in candidates)
     assert all(item.get("platform") == "OpenData" for item in candidates)
     assert all(item.get("dataset_id") and item.get("name") for item in candidates)
     assert all(item.get("access_status") in {"unknown", "restricted"} for item in candidates)
