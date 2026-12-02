@@ -9,11 +9,7 @@ logger = logging.getLogger(__name__)
 
 
 class DiscoveryService:
-    """
-    Service interface exposed to the backend (Person 2) for discovering candidate
-    datasets, evaluating basic license/access eligibility, registering sources,
-    and retrieving metadata.
-    """
+    """Discover, license-check, register, and retrieve public dataset sources."""
 
     def __init__(
         self,
@@ -27,13 +23,13 @@ class DiscoveryService:
         self.logger = logging.getLogger(self.__class__.__name__)
 
     def _evaluate_access_status(self, candidate: Dict[str, Any]) -> str:
-        """Evaluates license eligibility when a license string is present; otherwise keeps 'unknown'."""
-        existing_status = (candidate.get("access_status") or "").strip().lower()
-        if existing_status in {"eligible", "ineligible", "restricted"}:
-            return existing_status
+        """Never trust a connector's 'eligible' flag without checking its license."""
+        existing_status = str(candidate.get("access_status") or "").strip().lower()
+        if existing_status in {"ineligible", "restricted", "blocked"}:
+            return "restricted"
 
         license_val = candidate.get("license")
-        if not license_val:
+        if not isinstance(license_val, str) or not license_val.strip():
             return "unknown"
 
         check_fn = (
@@ -41,15 +37,23 @@ class DiscoveryService:
             or getattr(self.license_checker, "check_license", None)
             or getattr(self.license_checker, "is_license_compliant", None)
         )
-        if callable(check_fn):
-            result = check_fn(license_val)
-            if isinstance(result, bool):
-                return "eligible" if result else "restricted"
-            if isinstance(result, dict) and "eligible" in result:
-                return "eligible" if result["eligible"] else "restricted"
-            if isinstance(result, str) and result.strip():
-                return result.strip().lower()
+        if not callable(check_fn):
+            return "unknown"
 
+        try:
+            result = check_fn(license_val)
+        except Exception:
+            self.logger.exception("License verification failed for discovered source.")
+            return "unknown"
+
+        if isinstance(result, bool):
+            return "eligible" if result else "restricted"
+        if isinstance(result, dict) and "eligible" in result:
+            return "eligible" if result["eligible"] else "restricted"
+        if isinstance(result, str) and result.strip().lower() in {
+            "eligible", "restricted", "ineligible", "blocked", "unknown"
+        }:
+            return "restricted" if result.strip().lower() in {"ineligible", "blocked"} else result.strip().lower()
         return "unknown"
 
     def search_datasets(
@@ -58,11 +62,7 @@ class DiscoveryService:
         max_results_per_source: int = 10,
         register_results: bool = True,
     ) -> List[Dict[str, Any]]:
-        """
-        Discovers datasets matching `requirements`, evaluates license/access status
-        where known, optionally records them in `SourceRegistry`, and returns
-        structured records aligned with Person 4's integration contract.
-        """
+        """Return ranked candidates with independently evaluated license status."""
         self.logger.info("Running DiscoveryService.search_datasets...")
         ranked = self.discovery_engine.discover(
             requirements=requirements,
@@ -76,14 +76,21 @@ class DiscoveryService:
                 "source_id": item.get("source_id"),
                 "dataset_name": item.get("name") or item.get("dataset_name") or item.get("dataset_id") or "",
                 "dataset_id": item.get("dataset_id"),
+                "dataset_identifier": item.get("dataset_id") or item.get("dataset_identifier"),
                 "domain": item.get("domain"),
                 "platform": item.get("platform"),
                 "record_count": item.get("record_count"),
                 "features": item.get("features") if item.get("features") is not None else [],
                 "format": item.get("format"),
+                "formats": item.get("formats") if item.get("formats") is not None else [],
                 "source_url": item.get("source_url"),
+                "description": item.get("description") or "",
                 "license": item.get("license"),
                 "access_status": access_status,
+                "access_conditions": item.get("access_conditions"),
+                "candidate_files": item.get("candidate_files") or [],
+                "download_urls": item.get("download_urls") or [],
+                "updated_at": item.get("updated_at"),
                 "download_status": item.get("download_status") or "pending",
                 "storage_uri": item.get("storage_uri"),
                 "relevance_score": item.get("relevance_score"),
@@ -101,10 +108,7 @@ class DiscoveryService:
         return output
 
     def get_dataset_metadata(self, dataset_id: str) -> Optional[Dict[str, Any]]:
-        """
-        Retrieves dataset metadata from `SourceRegistry` (by `source_id` or `dataset_identifier`),
-        or queries a matching connector's `get_metadata` method if not yet registered.
-        """
+        """Retrieve metadata from the registry or a matching connector."""
         if not dataset_id:
             return None
 
@@ -124,6 +128,9 @@ class DiscoveryService:
                     if isinstance(meta, dict):
                         return meta
                 except Exception as exc:
-                    self.logger.warning(f"Connector '{conn_name}' get_metadata failed for '{dataset_id}': {exc}")
+                    self.logger.warning(
+                        "Connector '%s' get_metadata failed for '%s': %s",
+                        conn_name, dataset_id, exc,
+                    )
 
         return None
