@@ -1,4 +1,5 @@
 from app.adaptive_engine import sufficiency_checker as check
+from app.adaptive_engine.gap_analyzer import analyze_data_gaps
 from app.adaptive_engine.decision_config import DEFAULT_CONFIG, DecisionConfig
 from app.schemas.strategy import (
     GenerationPlan,
@@ -28,6 +29,9 @@ def select_strategy(
     )
     eligible_ids, source_problems = check.split_sources(sources, config)
 
+    gap_analysis = analyze_data_gaps(
+        requirements, assessment, sources, config
+    )
     metrics = {
         "target_records": target,
         "available_real_records": available,
@@ -37,6 +41,7 @@ def select_strategy(
         "quality": check.quality_scores(assessment),
         "relevance": assessment.relevance,
         "eligible_sources": len(eligible_ids),
+        "gap_analysis": gap_analysis,
     }
     warnings = list(source_problems)
 
