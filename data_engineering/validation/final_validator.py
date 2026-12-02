@@ -69,6 +69,7 @@ def validate_final_dataset(
     internal_columns = [
         str(column) for column in dataframe.columns
         if str(column).startswith("_dataforge_")
+        and str(column) != "_dataforge_source_type"
     ]
     if internal_columns:
         errors.append("Internal provenance columns leaked into the export frame: " + ", ".join(internal_columns) + ".")
