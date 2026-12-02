@@ -193,7 +193,7 @@ class GitHubConnector(BaseConnector):
                 ),
             )[0]
 
-        if target_path_in_repo.startswith(("/", "\\\\")) or ".." in Path(target_path_in_repo).parts:
+        if target_path_in_repo.startswith(("/", "\\")) or ".." in Path(target_path_in_repo).parts:
             raise ValueError("filename must be a safe path inside the GitHub repository.")
 
         owner, repo = dataset_id.split("/", 1)
