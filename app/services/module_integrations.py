@@ -10,13 +10,73 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 
 
-def _llm_terms(request) -> list[str]:
-    """Extract optional search hints; explicit API fields always remain authoritative."""
-    root = Path(__file__).resolve().parents[2] / "llm" / "llm_schema"
-    if not root.is_dir():
-        return []
-    if str(root.parent) not in sys.path:
-        sys.path.insert(0, str(root.parent))
+def _merge_parsed_requirements(request, parsed) -> dict:
+    """Merge LLM-extracted details without overriding explicit request controls."""
+    partial = parsed.specification or parsed.partial_requirements
+    if partial is None:
+        return {
+            "status": "unusable",
+            "inferred_features": [],
+            "inferred_labels": [],
+            "missing_fields": list(parsed.missing_fields or []),
+            "warnings": ["The requirement parser returned no usable structured result."],
+        }
+
+    inferred_features = [
+        field.name for field in (partial.fields or [])
+        if field.required
+    ]
+    inferred_labels = list(partial.labels or [])
+
+    def merge_explicit_first(explicit, inferred):
+        merged = list(explicit or [])
+        seen = {str(item).casefold() for item in merged}
+        for item in inferred:
+            normalized = str(item).strip()
+            if normalized and normalized.casefold() not in seen:
+                merged.append(normalized)
+                seen.add(normalized.casefold())
+        return merged
+
+    request.required_features = merge_explicit_first(
+        request.required_features, inferred_features
+    )
+    request.required_labels = merge_explicit_first(
+        request.required_labels, inferred_labels
+    )
+
+    return {
+        "status": "complete" if parsed.specification is not None else "partial",
+        "inferred_features": inferred_features,
+        "inferred_labels": inferred_labels,
+        "missing_fields": list(parsed.missing_fields or []),
+        "data_preference": (
+            str(partial.data_preference)
+            if partial.data_preference is not None else None
+        ),
+        "allow_synthetic_fallback": partial.allow_synthetic_fallback,
+        "warnings": [],
+    }
+
+
+def parse_request_requirements(request) -> dict:
+    """Parse natural language once and enrich missing request features/labels.
+
+    Domain, record count, output format, and any explicitly supplied feature or
+    label values remain authoritative. Provider/configuration failures degrade
+    to the original request rather than blocking dataset creation.
+    """
+    root = Path(__file__).resolve().parents[2] / "llm"
+    if not (root / "llm_schema").is_dir():
+        return {
+            "status": "unavailable",
+            "inferred_features": [],
+            "inferred_labels": [],
+            "missing_fields": [],
+            "warnings": ["LLM schema package is unavailable; using request fields as submitted."],
+        }
+    if str(root) not in sys.path:
+        sys.path.insert(0, str(root))
     try:
         from llm_schema.config.loader import load_provider_settings
         from llm_schema.llm.client import MultiProviderLLMClient
@@ -24,16 +84,28 @@ def _llm_terms(request) -> list[str]:
 
         settings = load_provider_settings()
         if not settings.available_providers:
-            return []
-        parsed = LLMRequirementParser(MultiProviderLLMClient(settings)).parse(request.requirements)
-        partial = parsed.specification or parsed.partial_requirements
-        if partial is None:
-            return []
-        return [term for field in (partial.fields or []) for term in (field.name, field.description or "") if term]
-    except Exception:
-        logger.exception("LLM requirement parsing failed; using explicit request fields.")
-        return []
-
+            return {
+                "status": "unavailable",
+                "inferred_features": [],
+                "inferred_labels": [],
+                "missing_fields": [],
+                "warnings": ["No LLM provider is configured; using request fields as submitted."],
+            }
+        parsed = LLMRequirementParser(
+            MultiProviderLLMClient(settings)
+        ).parse(request.requirements)
+        return _merge_parsed_requirements(request, parsed)
+    except Exception as exc:
+        logger.exception("LLM requirement parsing failed; retaining explicit request fields.")
+        return {
+            "status": "failed",
+            "inferred_features": [],
+            "inferred_labels": [],
+            "missing_fields": [],
+            "warnings": [
+                f"LLM requirement parsing failed; explicit request fields were retained ({type(exc).__name__})."
+            ],
+        }
 
 
 def _canonicalize_source_columns(dataframe, domain: str):
@@ -133,7 +205,7 @@ def discover_sources(request, runtime):
     """Search configured public connectors and optionally crawl allowlisted request URLs."""
     query_parts = [
         request.requirements, request.domain.replace("_", " "),
-        *request.required_features, *request.required_labels, *_llm_terms(request),
+        *request.required_features, *request.required_labels,
     ]
     candidates = runtime["discovery"].search_datasets({
         "query": " ".join(str(x) for x in query_parts if x),
