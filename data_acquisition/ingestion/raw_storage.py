@@ -27,6 +27,8 @@ class RawStorageManager:
 
     def _normalize_domain(self, domain: Optional[str]) -> str:
         clean = (domain or "general").strip().lower().replace("-", "_").replace(" ", "_")
+        clean = "".join(ch if ch.isalnum() or ch in {"_", "-"} else "_" for ch in clean)
+        clean = clean.strip("_")
         return clean or "general"
 
     def _normalize_source_id(self, source_id: str) -> str:
