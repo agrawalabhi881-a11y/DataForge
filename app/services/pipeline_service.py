@@ -68,7 +68,16 @@ def run_pipeline(db: Session, request: DatasetRequest) -> DatasetRequest:
     db.commit()
     try:
         _execute(db, request)
-        request.status = "completed"
+        dataset = db.scalar(
+            select(Dataset)
+            .where(Dataset.request_id == request_id)
+            .order_by(Dataset.id.desc())
+        )
+        if dataset is None:
+            raise RuntimeError("Pipeline finished without persisting a dataset.")
+        request.status = (
+            "completed" if dataset.quality_status == "validated" else "failed"
+        )
         db.commit()
     except Exception:
         db.rollback()
@@ -386,5 +395,6 @@ def _execute(db: Session, request: DatasetRequest) -> None:
         ))
         stage.message = (
             f"Created {dataset.dataset_code}: {actual_count} persisted record(s) "
-            f"({source_type}; {int(generated['generated_count']) if generated else 0} synthetic)."
+            f"({source_type}; {int(generated['generated_count']) if generated else 0} synthetic). "
+            f"Final quality status: {quality_status}."
         )
