@@ -22,11 +22,12 @@ def generate_quality_report(
     label_column: str | None = "label",
     minimum_score: float = 90.0,
 ) -> dict:
-    """Report measured dimensions only; no unsupported quality claims."""
+    """Report measured dimensions only; unconfigured dimensions are not scored."""
     if not isinstance(df, pd.DataFrame):
         raise TypeError("df must be a DataFrame")
     if not 0 <= minimum_score <= 100:
         raise ValueError("minimum_score must be between 0 and 100")
+
     metrics = {
         "completeness": assess_completeness(df, required_columns),
         "validity": assess_validity(df, validity_rules),
@@ -37,16 +38,33 @@ def generate_quality_report(
         metrics["feature_coverage"] = assess_feature_coverage(df, required_features)
     if label_column is not None and label_column in df:
         metrics["class_balance"] = assess_class_balance(df, label_column)
-    scores = [v["score"] for v in metrics.values() if "score" in v]
-    overall = round(sum(scores) / len(scores), 2) if scores else None
+
+    measured = [
+        metric["score"] for metric in metrics.values()
+        if isinstance(metric.get("score"), (int, float))
+    ]
+    overall = round(sum(measured) / len(measured), 2) if measured else None
     warnings = []
-    if not validity_rules:
-        warnings.append("No validity rules supplied; validity is not substantively assessed")
-    if not allowed_values:
-        warnings.append("No consistency rules supplied; consistency is not substantively assessed")
+    for name, metric in metrics.items():
+        if metric.get("status") == "not_assessed":
+            warnings.append(f"{name.replace('_', ' ').capitalize()} was not assessed: no applicable rules, requirements, or records.")
     if required_features is None:
-        warnings.append("Required features not supplied; feature coverage not assessed")
-    status = "needs_review" if warnings else ("validated" if overall is not None and overall >= minimum_score else "needs_improvement")
-    return {"dataset_id": dataset_id, "domain": domain, "record_count": len(df),
-            "quality_status": status, "overall_score": overall,
-            "metrics": metrics, "warnings": warnings}
+        warnings.append("Required features not supplied; feature coverage not assessed.")
+    if label_column is None or label_column not in df:
+        warnings.append("Label column unavailable; class balance not assessed.")
+    quality_status = (
+        "insufficient_data" if df.empty
+        else "needs_review" if warnings
+        else "validated" if overall is not None and overall >= minimum_score
+        else "needs_improvement"
+    )
+    return {
+        "dataset_id": dataset_id, "domain": domain, "record_count": len(df),
+        "quality_status": quality_status, "overall_score": overall,
+        "metrics": metrics, "warnings": warnings,
+        "assessment_summary": {
+            "measured_dimensions": [name for name, metric in metrics.items() if metric.get("status") == "assessed"],
+            "unassessed_dimensions": [name for name, metric in metrics.items() if metric.get("status") == "not_assessed"],
+            "score_method": "arithmetic mean of measured metric scores; unassessed metrics excluded",
+        },
+    }
