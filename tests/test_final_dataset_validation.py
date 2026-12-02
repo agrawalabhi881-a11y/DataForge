@@ -19,8 +19,8 @@ def test_final_validation_passes_complete_dataset_and_discloses_unassessed_metri
     frame = pd.DataFrame({
         "url": ["https://a.test", "https://b.test"],
         "label": ["phishing", "benign"],
-        "_dataforge_source_type": ["real", "synthetic"],
     })
+    provenance = pd.DataFrame({"_dataforge_source_type": ["real", "synthetic"]})
 
     result = validate_final_dataset(
         frame,
@@ -28,6 +28,7 @@ def test_final_validation_passes_complete_dataset_and_discloses_unassessed_metri
         required_features=["url", "label"],
         required_labels=["phishing", "benign"],
         quality_report=_quality(),
+        provenance_dataframe=provenance,
     )
 
     assert result["passed"] is True
@@ -41,8 +42,8 @@ def test_final_validation_fails_record_count_features_labels_and_quality():
     frame = pd.DataFrame({
         "url": ["https://a.test"],
         "label": ["phishing"],
-        "_dataforge_source_type": ["real"],
     })
+    provenance = pd.DataFrame({"_dataforge_source_type": ["real"]})
 
     result = validate_final_dataset(
         frame,
@@ -50,6 +51,7 @@ def test_final_validation_fails_record_count_features_labels_and_quality():
         required_features=["url", "ip_address"],
         required_labels=["phishing", "benign"],
         quality_report=_quality(84.0),
+        provenance_dataframe=provenance,
     )
 
     assert result["passed"] is False
@@ -62,8 +64,8 @@ def test_final_validation_fails_record_count_features_labels_and_quality():
 def test_final_validation_rejects_bad_provenance_and_low_dimension_score():
     frame = pd.DataFrame({
         "label": ["malicious"],
-        "_dataforge_source_type": ["unknown"],
     })
+    provenance = pd.DataFrame({"_dataforge_source_type": ["unknown"]})
     quality = {
         "overall_score": 96,
         "metrics": {"validity": {"score": 70, "status": "assessed"}},
@@ -73,6 +75,7 @@ def test_final_validation_rejects_bad_provenance_and_low_dimension_score():
         frame,
         target_count=1,
         quality_report=quality,
+        provenance_dataframe=provenance,
     )
 
     assert result["passed"] is False
