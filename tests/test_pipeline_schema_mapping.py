@@ -31,7 +31,7 @@ def test_schema_mapping_does_not_overwrite_existing_canonical_column():
     mapped, report = _canonicalize_source_columns(source, "phishing")
 
     assert mapped["url"].tolist() == ["https://canonical.example"]
-    assert any("already exists" in warning for warning in report["warnings"])
+    assert "website" in report["unmapped_columns"]
 
 
 def test_tsv_loader_uses_tab_delimiter(tmp_path):
