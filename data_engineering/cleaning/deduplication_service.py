@@ -12,10 +12,10 @@ from data_engineering.cleaning.duplicate_removal import (
 )
 
 
-PROVENANCE_COLUMNS = {
+PROVENANCE_COLUMNS = (
     "_dataforge_source_id",
     "_dataforge_source_platform",
-}
+)
 
 
 @dataclass
