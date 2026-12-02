@@ -24,6 +24,7 @@ class DeduplicationResult:
     dataframe: pd.DataFrame
     duplicate_records: pd.DataFrame
     report: dict[str, Any]
+    transformations: list[dict[str, Any]]
 
 
 def deduplicate_dataset(
@@ -75,8 +76,19 @@ def deduplicate_dataset(
         "retained_record_count": int(len(result.dataframe)),
         "source_rows_preserved": True,
     }
+    transformations = [{
+        "operation": "cross_source_duplicate_removal",
+        "identity_columns": identity_columns,
+        "retention_policy": keep,
+        "rows_before": int(len(dataframe)),
+        "rows_after": int(len(result.dataframe)),
+        "rows_removed": int(len(result.duplicate_records)),
+        "duplicate_percentage": result.statistics["duplicate_percentage"],
+        "provenance_columns_excluded": report["provenance_columns_excluded"],
+    }]
     return DeduplicationResult(
         dataframe=result.dataframe,
         duplicate_records=result.duplicate_records,
         report=report,
+        transformations=transformations,
     )
