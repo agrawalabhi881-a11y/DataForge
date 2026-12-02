@@ -74,7 +74,8 @@ def test_phishing_request_label_maps_to_malicious_generation_but_is_preserved():
     assert result["label_counts"] == {"phishing": 3}
     assert set(result["dataframe"]["label"]) == {"phishing"}
     assert result["validation_report"]["is_valid"] is True
-    assert result["dataframe"]["url"].str.contains("example", case=False).all()
+    assert result["dataframe"]["url"].str.startswith(("http://", "https://")).all()
+    assert result["dataframe"]["technique"].notna().all()
 
 
 def test_synthetic_adapter_accepts_explicit_domain_label_aliases():
