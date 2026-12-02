@@ -157,6 +157,7 @@ def load_dataset(
 
     if columns is not None and (
         not isinstance(columns, list)
+        or not columns
         or not all(isinstance(c, str) and c.strip() for c in columns)
     ):
         raise TypeError(
@@ -294,6 +295,7 @@ def load_dataset_in_batches(
         )
     if columns is not None and (
         not isinstance(columns, list)
+        or not columns
         or not all(isinstance(column, str) and column.strip() for column in columns)
     ):
         raise TypeError("columns must be a list of non-empty strings or None.")
