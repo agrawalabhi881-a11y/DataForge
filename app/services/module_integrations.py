@@ -44,7 +44,8 @@ def _canonicalize_source_columns(dataframe, domain: str):
     if str(root) not in sys.path:
         sys.path.insert(0, str(root))
     try:
-        from llm_schema.mapping import ColumnProfile, DatasetProfile, deterministic_mapping
+        from llm_schema.mapping import DatasetProfile, deterministic_mapping
+        from llm_schema.mapping.mapper import ColumnProfile
     except Exception:
         logger.exception("Could not load deterministic schema mapper.")
         return dataframe, {"mappings": [], "unmapped_columns": list(dataframe.columns), "warnings": ["Schema mapper could not be loaded; source columns were left unchanged."]}
