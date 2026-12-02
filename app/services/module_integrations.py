@@ -35,6 +35,66 @@ def _llm_terms(request) -> list[str]:
         return []
 
 
+
+def _canonicalize_source_columns(dataframe, domain: str):
+    """Apply deterministic source-to-canonical mappings without guessing collisions."""
+    root = Path(__file__).resolve().parents[2] / "llm"
+    if not root.is_dir():
+        return dataframe, {"mappings": [], "unmapped_columns": list(dataframe.columns), "warnings": ["LLM schema package is unavailable; source columns were left unchanged."]}
+    if str(root) not in sys.path:
+        sys.path.insert(0, str(root))
+    try:
+        from llm_schema.mapping import ColumnProfile, DatasetProfile, deterministic_mapping
+    except Exception:
+        logger.exception("Could not load deterministic schema mapper.")
+        return dataframe, {"mappings": [], "unmapped_columns": list(dataframe.columns), "warnings": ["Schema mapper could not be loaded; source columns were left unchanged."]}
+
+    schema_domain = {"phishing": "phishing_urls"}.get(domain, domain)
+    profile = DatasetProfile(
+        path="<acquired-source-data>",
+        format="dataframe",
+        row_count=len(dataframe),
+        columns=[
+            ColumnProfile(
+                name=str(column),
+                data_type=str(dataframe[column].dtype),
+                nullable=bool(dataframe[column].isna().any()),
+            )
+            for column in dataframe.columns
+        ],
+    )
+    mapping = deterministic_mapping(profile, schema_domain)
+    renamed = dataframe.copy(deep=True)
+    applied = []
+    warnings = []
+    for item in mapping.mappings:
+        if item.source == item.target:
+            continue
+        if item.target in renamed.columns:
+            warnings.append(
+                f"Skipped mapping {item.source!r} to {item.target!r}: target column already exists."
+            )
+            continue
+        renamed = renamed.rename(columns={item.source: item.target})
+        applied.append({
+            "source": item.source,
+            "target": item.target,
+            "method": item.method,
+            "confidence": item.confidence,
+        })
+    if mapping.ambiguous:
+        warnings.append(
+            "Ambiguous source columns were not renamed: "
+            + ", ".join(sorted(mapping.ambiguous))
+        )
+    return renamed, {
+        "mappings": applied,
+        "unmapped_columns": mapping.unmapped_columns,
+        "ambiguous": mapping.ambiguous,
+        "warnings": warnings,
+    }
+
+
 def create_acquisition_runtime():
     """Create one shared registry for discovery and acquisition in this request."""
     from data_acquisition.connectors.github_connector import GitHubConnector
@@ -193,6 +253,8 @@ def process_and_assess(request, acquired):
         }
 
     combined = pd.concat(frames, ignore_index=True, sort=False)
+    combined, schema_mapping = _canonicalize_source_columns(combined, request.domain)
+    warnings.extend(schema_mapping.get("warnings", []))
     steps = []
     if request.domain == "phishing" and "url" in combined:
         from data_engineering.domain_processing.phishing import process_phishing
@@ -279,7 +341,7 @@ def process_and_assess(request, acquired):
         "assessment": assessment,
         "quality_report": quality,
         "validity_rules": validity_rules,
-        "processing": {"steps": processed.steps, "warnings": processed.warnings, "metadata": processed.metadata},
+        "processing": {"steps": processed.steps, "warnings": processed.warnings, "metadata": processed.metadata, "schema_mapping": schema_mapping},
         "source_files": source_files,
         "warnings": warnings,
     }
