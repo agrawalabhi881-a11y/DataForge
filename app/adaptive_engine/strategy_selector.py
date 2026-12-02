@@ -44,6 +44,30 @@ def select_strategy(
         "gap_analysis": gap_analysis,
     }
     warnings = list(source_problems)
+    preference = requirements.data_preference
+    allow_fallback = requirements.allow_synthetic_fallback
+
+    # Explicit synthetic preferences are authoritative, not merely scoring hints.
+    if preference in {"synthetic_only", "synthetic_preferred"}:
+        reasons = [
+            f"User preference is {preference}; real records will not be mixed into this dataset."
+        ]
+        return StrategyDecision(
+            strategy="synthetic_only",
+            reasons=reasons,
+            warnings=warnings,
+            metrics=metrics,
+            generation_plan=GenerationPlan(
+                domain=requirements.domain,
+                target_record_count=target,
+                real_records_to_use=0,
+                records_to_generate=target,
+                missing_features=required_features,
+                missing_labels=required_labels,
+                class_minimums=check.class_shortfalls(required_labels, {}, target, config),
+                required_labels=required_labels,
+            ),
+        )
 
     # ---------------- Step 1: is the real data usable at all? ----------------
     unsuitable = []
@@ -69,6 +93,16 @@ def select_strategy(
         )
 
     if unsuitable:
+        if preference == "real_only" or not allow_fallback:
+            return StrategyDecision(
+                strategy="real_only",
+                reasons=unsuitable + [
+                    "Synthetic fallback is disabled; only available real records may be retained."
+                ],
+                warnings=warnings,
+                metrics=metrics,
+                generation_plan=None,
+            )
         minimums = check.class_shortfalls(required_labels, {}, target, config)
         return StrategyDecision(
             strategy="synthetic_only",
@@ -110,12 +144,43 @@ def select_strategy(
     if present_shortfalls:
         gaps.append(f"Under-represented labels (records still needed): {present_shortfalls}")
 
+    if not gaps and preference == "both":
+        # Honour an explicit request to combine sources even when real data is
+        # sufficient: reserve one row for synthetic data and keep the rest real.
+        return StrategyDecision(
+            strategy="real_plus_synthetic",
+            reasons=["The request explicitly asks to combine real and synthetic data."],
+            warnings=warnings,
+            metrics=metrics,
+            generation_plan=GenerationPlan(
+                domain=requirements.domain,
+                target_record_count=target,
+                real_records_to_use=max(0, target - 1),
+                records_to_generate=1,
+                missing_features=[],
+                missing_labels=[],
+                class_minimums={},
+                required_labels=required_labels,
+            ),
+        )
+
     if not gaps:
         return StrategyDecision(
             strategy="real_only",
             reasons=[
                 f"Real data covers the request: {available} records for {target} requested, "
                 "all required features and labels present, classes balanced, quality acceptable"
+            ],
+            warnings=warnings,
+            metrics=metrics,
+            generation_plan=None,
+        )
+
+    if preference == "real_only" or not allow_fallback:
+        return StrategyDecision(
+            strategy="real_only",
+            reasons=gaps + [
+                "Synthetic fallback is disabled; the real dataset may contain fewer records or unmet requirements."
             ],
             warnings=warnings,
             metrics=metrics,
