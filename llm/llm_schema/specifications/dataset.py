@@ -25,7 +25,7 @@ class DatasetSpecification(BaseModel):
 
     data_preference: DataPreference = DataPreference.REAL_PREFERRED
 
-    allow_synthetic_fallback: bool = False
+    allow_synthetic_fallback: bool = True
 
     output_format: DatasetFormat = DatasetFormat.CSV
 

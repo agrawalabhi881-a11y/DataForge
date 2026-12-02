@@ -1,10 +1,11 @@
+
 import json
 import logging
 import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote, urljoin
+from urllib.parse import urlencode, urljoin
 from urllib.request import Request, urlopen
 
 from data_acquisition.connectors.base_connector import BaseConnector
@@ -13,13 +14,16 @@ logger = logging.getLogger(__name__)
 
 
 class UCIConnector(BaseConnector):
-    """
-    Connector for searching metadata and downloading publicly accessible datasets
-    from the UCI Machine Learning Repository.
-    """
+    """Connector for the UCI Machine Learning Repository."""
 
     BASE_ARCHIVE_URL = "https://archive.ics.uci.edu"
-    API_BASE_URL = "https://archive.ics.uci.edu/api"
+    API_BASE_URL = f"{BASE_ARCHIVE_URL}/api"
+
+    # Verified specifically against the official UCI dataset page.
+    # Do not infer this license for other UCI dataset IDs.
+    VERIFIED_LICENSES = {
+        "967": "CC BY 4.0",
+    }
 
     def __init__(self, output_dir: str = "data/raw/uci"):
         self.output_dir = Path(output_dir)
@@ -33,127 +37,185 @@ class UCIConnector(BaseConnector):
         }
 
     def _request_json(self, url: str) -> Any:
-        request = Request(url, headers=self._build_headers("application/json"))
+        request = Request(url, headers=self._build_headers())
+
         try:
             with urlopen(request, timeout=30) as response:
-                payload = response.read().decode("utf-8")
-                return json.loads(payload)
+                return json.loads(response.read().decode("utf-8"))
         except HTTPError as exc:
-            self.logger.error(f"HTTP error {exc.code} requesting UCI endpoint ({url}): {exc.reason}")
+            self.logger.error(
+                "HTTP error %s requesting UCI endpoint (%s): %s",
+                exc.code, url, exc.reason,
+            )
             raise
         except URLError as exc:
-            self.logger.error(f"Network error requesting UCI endpoint ({url}): {exc.reason}")
+            self.logger.error(
+                "Network error requesting UCI endpoint (%s): %s",
+                url, exc.reason,
+            )
             raise
 
     def authenticate(self) -> bool:
-        """UCI public repository endpoints do not require authentication credentials."""
-        self.logger.info("UCIConnector initialized for public UCI repository access.")
+        """UCI public API does not require authentication."""
         return True
 
+    @staticmethod
+    def _extract_data(payload: Any) -> Any:
+        if isinstance(payload, dict):
+            return payload.get("data", payload)
+        return payload
+
     def search(self, query: str, max_results: int = 10) -> List[Dict[str, Any]]:
-        """
-        Searches UCI dataset metadata via its public API endpoint when available,
-        returning normalized candidate entries.
-        """
-        self.logger.info(f"Searching UCI Machine Learning Repository for: '{query}'")
-        endpoint = f"{self.API_BASE_URL}/datasets?search={quote(query)}"
+        """Search UCI and enrich results with their actual metadata."""
+        self.logger.info("Searching UCI for: %s", query)
+
+        params = urlencode({
+            "filter": "python",
+            "search": query,
+        })
+        endpoint = f"{self.API_BASE_URL}/datasets/list?{params}"
 
         try:
             payload = self._request_json(endpoint)
-        except Exception as exc:
-            self.logger.warning(f"UCI search request failed for '{query}': {exc}")
+        except Exception:
+            self.logger.exception("UCI search failed for query: %s", query)
             return []
 
-        raw_items: List[Dict[str, Any]] = []
-        if isinstance(payload, list):
-            raw_items = payload
-        elif isinstance(payload, dict):
-            data_block = payload.get("data")
-            if isinstance(data_block, list):
-                raw_items = data_block
-            elif isinstance(data_block, dict) and isinstance(data_block.get("datasets"), list):
-                raw_items = data_block["datasets"]
+        raw_items = self._extract_data(payload)
+
+        if isinstance(raw_items, dict):
+            raw_items = raw_items.get("datasets", [])
+
+        if not isinstance(raw_items, list):
+            self.logger.warning("Unexpected UCI search response structure.")
+            return []
 
         results: List[Dict[str, Any]] = []
+
         for item in raw_items[:max_results]:
             if not isinstance(item, dict):
                 continue
-            dataset_id = str(item.get("id") or item.get("slug") or item.get("name") or "")
-            name = item.get("name") or item.get("title") or dataset_id
-            results.append(
-                {
-                    "dataset_id": dataset_id,
-                    "name": name,
-                    "platform": "UCI",
-                    "source_url": item.get("url")
-                    or (f"{self.BASE_ARCHIVE_URL}/dataset/{dataset_id}" if dataset_id else self.BASE_ARCHIVE_URL),
-                    "description": item.get("abstract") or item.get("description") or "",
-                    "num_instances": item.get("num_instances"),
-                    "num_features": item.get("num_features"),
-                    "license": item.get("license"),
-                }
-            )
 
-        self.logger.info(f"UCI search returned {len(results)} candidate datasets.")
+            dataset_id = str(
+                item.get("uci_id") or item.get("id") or ""
+            ).strip()
+
+            if not dataset_id:
+                continue
+
+            # The list endpoint's URL is the actual downloadable CSV.
+            direct_data_url = item.get("url")
+
+            metadata = self.get_metadata(dataset_id) or {}
+
+            result = {
+                "dataset_id": dataset_id,
+                "name": metadata.get("name") or item.get("name") or dataset_id,
+                "platform": "UCI",
+                "source_url": metadata.get("source_url")
+                or f"{self.BASE_ARCHIVE_URL}/dataset/{dataset_id}",
+                "data_url": metadata.get("data_url") or direct_data_url,
+                "download_url": metadata.get("data_url") or direct_data_url,
+                "description": metadata.get("description", ""),
+                "num_instances": metadata.get("num_instances"),
+                "num_features": metadata.get("num_features"),
+                "features": metadata.get("features", []),
+                "target_col": metadata.get("target_col"),
+                "tasks": metadata.get("tasks", []),
+                "license": metadata.get("license"),
+            }
+
+            results.append(result)
+
+        self.logger.info("UCI search returned %d enriched candidates.", len(results))
         return results
 
     def get_metadata(self, dataset_id: str) -> Optional[Dict[str, Any]]:
-        """
-        Retrieves dataset metadata for a given UCI dataset ID or slug.
-        """
+        """Fetch metadata using the UCI dataset API."""
         if not dataset_id:
-            self.logger.error("Empty dataset_id provided to UCIConnector.get_metadata.")
+            self.logger.error("Empty UCI dataset ID.")
             return None
 
-        url = f"{self.API_BASE_URL}/dataset?id={quote(str(dataset_id))}"
-        self.logger.info(f"Fetching UCI metadata for dataset_id='{dataset_id}'...")
+        params = urlencode({"id": str(dataset_id)})
+        endpoint = f"{self.API_BASE_URL}/dataset?{params}"
 
         try:
-            payload = self._request_json(url)
-        except Exception as exc:
-            self.logger.error(f"Failed to retrieve UCI metadata for '{dataset_id}': {exc}")
+            payload = self._request_json(endpoint)
+        except Exception:
+            self.logger.exception(
+                "Failed to retrieve UCI metadata for dataset %s",
+                dataset_id,
+            )
             return None
 
-        record = payload.get("data") if isinstance(payload, dict) and isinstance(payload.get("data"), dict) else payload
+        record = self._extract_data(payload)
+
         if not isinstance(record, dict):
-            self.logger.warning(f"Unexpected or empty metadata structure for UCI dataset '{dataset_id}'.")
+            self.logger.warning(
+                "Unexpected metadata response for UCI dataset %s",
+                dataset_id,
+            )
             return None
 
-        resolved_id = str(record.get("id") or dataset_id)
+        resolved_id = str(
+            record.get("uci_id") or record.get("id") or dataset_id
+        )
+
+        variables = record.get("variables") or []
+        features = [
+            variable["name"]
+            for variable in variables
+            if isinstance(variable, dict)
+            and variable.get("role", "").lower() == "feature"
+            and variable.get("name")
+        ]
+
+        repository_url = (
+            record.get("repository_url")
+            or f"{self.BASE_ARCHIVE_URL}/dataset/{resolved_id}"
+        )
+
+        data_url = record.get("data_url")
+
         return {
             "dataset_id": resolved_id,
-            "name": record.get("name") or record.get("title") or resolved_id,
+            "name": record.get("name") or resolved_id,
             "platform": "UCI",
-            "source_url": record.get("url") or f"{self.BASE_ARCHIVE_URL}/dataset/{resolved_id}",
+            "source_url": repository_url,
+            "data_url": data_url,
+            "download_url": data_url,
             "description": record.get("abstract") or record.get("description") or "",
             "area": record.get("area"),
-            "task": record.get("task"),
+            "tasks": record.get("tasks") or [],
             "num_instances": record.get("num_instances"),
             "num_features": record.get("num_features"),
-            "features": record.get("features") or [],
-            "target_col": record.get("target_col"),
-            "license": record.get("license"),
-            "data_url": record.get("data_url"),
+            "features": features,
+            "variables": variables,
+            "target_col": record.get("target_col") or [],
+            "license": self.VERIFIED_LICENSES.get(resolved_id),
+            "license_url": repository_url,
+            "dataset_doi": record.get("dataset_doi"),
         }
 
-    def download(self, dataset_id: str, filename: Optional[str] = None) -> Optional[str]:
-        """
-        Downloads a UCI dataset from a direct HTTP(S) URL or from `data_url` in `get_metadata(dataset_id)`.
-        """
-        download_url: Optional[str] = None
-        safe_folder = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(dataset_id)) or "uci_dataset"
+    def download(
+        self,
+        dataset_id: str,
+        filename: Optional[str] = None,
+    ) -> Optional[str]:
+        """Download a dataset by UCI ID or direct HTTP(S) URL."""
+        reference = str(dataset_id).strip()
+        safe_folder = re.sub(r"[^A-Za-z0-9_.-]+", "_", reference) or "uci_dataset"
 
-        if str(dataset_id).startswith(("http://", "https://")):
-            download_url = str(dataset_id)
+        if reference.startswith(("http://", "https://")):
+            download_url = reference
         else:
-            metadata = self.get_metadata(dataset_id)
-            if metadata and isinstance(metadata.get("data_url"), str) and metadata["data_url"].strip():
-                download_url = urljoin(self.BASE_ARCHIVE_URL + "/", metadata["data_url"].strip())
+            metadata = self.get_metadata(reference)
+            download_url = metadata.get("data_url") if metadata else None
 
         if not download_url:
-            self.logger.warning(
-                f"No direct download URL available for UCI dataset '{dataset_id}'. "
-                "Pass a direct file URL or ensure metadata provides a valid data_url."
+            self.logger.error(
+                "No verified direct download URL available for UCI reference %s",
+                reference,
             )
             return None
 
@@ -164,31 +226,50 @@ class UCIConnector(BaseConnector):
         clean_name = re.sub(r"[^A-Za-z0-9_.-]+", "_", raw_name)
         output_file = target_dir / clean_name
 
-        self.logger.info(f"Downloading UCI dataset from '{download_url}' to '{output_file}'...")
-        request = Request(download_url, headers=self._build_headers("*/*"))
+        request = Request(
+            download_url,
+            headers=self._build_headers("*/*"),
+        )
 
         try:
-            with urlopen(request, timeout=60) as response, open(output_file, "wb") as out_f:
-                while True:
-                    chunk = response.read(8192)
-                    if not chunk:
-                        break
-                    out_f.write(chunk)
+            self.logger.info("Downloading UCI dataset %s", reference)
 
-            self.logger.info(f"Successfully downloaded UCI file to: {output_file}")
+            with urlopen(request, timeout=120) as response:
+                with open(output_file, "wb") as output:
+                    while True:
+                        chunk = response.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        output.write(chunk)
+
+            if output_file.stat().st_size == 0:
+                raise ValueError("Downloaded UCI file is empty.")
+
+            self.logger.info("UCI download completed: %s", output_file)
             return str(output_file)
-        except Exception as exc:
-            self.logger.error(f"Failed to download UCI dataset from '{download_url}': {exc}")
-            if output_file.exists():
-                output_file.unlink(missing_ok=True)
+
+        except Exception:
+            self.logger.exception("UCI download failed for %s", reference)
+            output_file.unlink(missing_ok=True)
             return None
 
-    def download_dataset(self, dataset_ref: str, filename: Optional[str] = None) -> Optional[str]:
-        """Compatibility wrapper matching earlier connector naming."""
+    def download_dataset(
+        self,
+        dataset_ref: str,
+        filename: Optional[str] = None,
+    ) -> Optional[str]:
         return self.download(dataset_id=dataset_ref, filename=filename)
-    
-    def fetch_datasets(self, query: str, max_results: int = 10) -> List[Dict[str, Any]]:
+
+    def fetch_datasets(
+        self,
+        query: str,
+        max_results: int = 10,
+    ) -> List[Dict[str, Any]]:
         return self.search(query=query, max_results=max_results)
 
-    def download_data(self, dataset_id: str, filename: Optional[str] = None) -> Optional[str]:
+    def download_data(
+        self,
+        dataset_id: str,
+        filename: Optional[str] = None,
+    ) -> Optional[str]:
         return self.download(dataset_id=dataset_id, filename=filename)

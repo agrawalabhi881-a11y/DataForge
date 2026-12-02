@@ -23,7 +23,7 @@ _DOMAIN_MAP = {
 # The generated record keeps the exact requested label while its content is
 # produced from the closest explicitly supported class.
 _LABEL_ALIASES = {
-    "phishing": {"phishing": "malicious"},
+    "phishing": {"phishing": "malicious", "legitimate": "benign"},
     "attack_logs": {"benign": "normal", "attack": "malicious"},
     "vulnerable_code": {"insecure": "vulnerable", "safe": "secure"},
     "user_behavior": {"benign": "normal", "attack": "malicious"},
@@ -138,7 +138,8 @@ def generate_synthetic_records(request, count: int, plan: Any = None):
             import ipaddress
             parsed_url = urlparse(row["url"])
             row["url_length"] = len(row["url"])
-            row["has_https"] = parsed_url.scheme.lower() == "https"
+            row["https"] = parsed_url.scheme.lower() == "https"
+            row["has_https"] = row["https"]
             row["dot_count"] = (parsed_url.hostname or "").count(".")
             try:
                 ipaddress.ip_address(parsed_url.hostname or "")

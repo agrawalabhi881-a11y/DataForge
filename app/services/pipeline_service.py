@@ -136,7 +136,7 @@ def _execute(db: Session, request: DatasetRequest) -> None:
 
     # 2. Discover public datasets and register metadata in the application database.
     with tracked_stage(db, request.id, "source_discovery") as stage:
-        runtime = module_integrations.create_acquisition_runtime()
+        runtime = module_integrations.create_acquisition_runtime(db)
         candidates = module_integrations.discover_sources(request, runtime)
         for candidate in candidates:
             source = module_integrations.persist_source(db, request, candidate)
@@ -277,6 +277,58 @@ def _execute(db: Session, request: DatasetRequest) -> None:
                 if plan:
                     real_limit = min(real_limit, int(plan.real_records_to_use))
             real_frame = real_frame.head(real_limit).copy()
+
+            # Phishing datasets use one canonical label schema across
+            # acquired and synthetic records. Preserve the source label.
+            if (
+                not real_frame.empty
+                and request.domain in {"phishing", "phishing_urls"}
+            ):
+                if "normalized_label" not in real_frame.columns:
+                    raise ValueError(
+                        "Cannot build phishing dataset: real records are "
+                        "missing normalized_label. Refusing to mix "
+                        "incompatible label schemas."
+                    )
+
+                if real_frame["normalized_label"].isna().any():
+                    raise ValueError(
+                        "Cannot build phishing dataset: real records contain "
+                        "missing normalized labels."
+                    )
+
+                if "label" not in real_frame.columns:
+                    raise ValueError(
+                        "Cannot preserve source labels: real records are "
+                        "missing the original label column."
+                    )
+
+                if "source_label" in real_frame.columns:
+                    raise ValueError(
+                        "Cannot preserve source labels: source_label already "
+                        "exists in the real dataset."
+                    )
+
+                canonical_labels = real_frame["normalized_label"].astype(str)
+                required_labels = {
+                    str(value).casefold()
+                    for value in (request.required_labels or [])
+                }
+                observed_labels = {
+                    value.casefold()
+                    for value in canonical_labels.unique()
+                }
+
+                if required_labels and not observed_labels.issubset(required_labels):
+                    raise ValueError(
+                        "Real dataset contains canonical labels outside the "
+                        f"requested label set: {sorted(observed_labels - required_labels)}"
+                    )
+
+                real_frame["source_label"] = real_frame["label"]
+                real_frame["label"] = canonical_labels
+                real_frame = real_frame.drop(columns=["normalized_label"])
+
             real_frame["_dataforge_source_type"] = "real"
         else:
             real_frame = None

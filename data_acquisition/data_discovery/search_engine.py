@@ -56,6 +56,14 @@ class DatasetDiscoveryEngine:
             "formats": raw.get("formats") if raw.get("formats") is not None else [],
             "license": raw.get("license"),
             "access_status": raw.get("access_status") or "unknown",
+            "download_url": raw.get("download_url") or raw.get("data_url"),
+            "data_url": raw.get("data_url") or raw.get("download_url"),
+            "license_url": raw.get("license_url"),
+            "download_urls": raw.get("download_urls") or (
+              [raw.get("download_url") or raw.get("data_url")]
+              if raw.get("download_url") or raw.get("data_url")
+              else []
+            ),
         }
 
     def discover(

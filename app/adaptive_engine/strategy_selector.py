@@ -1,3 +1,5 @@
+from math import ceil
+
 from app.adaptive_engine import sufficiency_checker as check
 from app.adaptive_engine.gap_analyzer import analyze_data_gaps
 from app.adaptive_engine.decision_config import DEFAULT_CONFIG, DecisionConfig
@@ -147,22 +149,33 @@ def select_strategy(
         gaps.append(f"Under-represented labels (records still needed): {present_shortfalls}")
 
     if not gaps and preference in {"both", "synthetic_preferred"}:
-        # Honour an explicit request to combine sources even when real data is
-        # sufficient: reserve one row for synthetic data and keep the rest real.
+        # "both" uses the configured real/synthetic proportion.
+        # Preserve the existing synthetic_preferred behavior.
+        synthetic_count = (
+            min(target, max(1, ceil(target * config.mixed_synthetic_ratio)))
+            if preference == "both"
+            else 1
+        )
+        real_count = target - synthetic_count
+
         return StrategyDecision(
             strategy="real_plus_synthetic",
             reasons=[
-                "The request prefers synthetic data while retaining eligible real data."
-                if preference == "synthetic_preferred"
-                else "The request explicitly asks to combine real and synthetic data."
+                (
+                    f"Explicit mixed-data preference: targeting "
+                    f"{100 * (1 - config.mixed_synthetic_ratio):.0f}% real "
+                    f"and {100 * config.mixed_synthetic_ratio:.0f}% synthetic records."
+                )
+                if preference == "both"
+                else "The request prefers synthetic data while retaining eligible real data."
             ],
             warnings=warnings,
             metrics=metrics,
             generation_plan=GenerationPlan(
                 domain=requirements.domain,
                 target_record_count=target,
-                real_records_to_use=max(0, target - 1),
-                records_to_generate=1,
+                real_records_to_use=real_count,
+                records_to_generate=synthetic_count,
                 missing_features=[],
                 missing_labels=[],
                 class_minimums={},
@@ -194,6 +207,22 @@ def select_strategy(
         )
 
     records_to_generate = max(record_shortfall, sum(shortfalls.values()))
+
+    if preference == "both":
+        # The configured mixed share is a minimum. Record and class
+        # shortfalls can require generating more synthetic records.
+        mixed_minimum = ceil(target * config.mixed_synthetic_ratio)
+        records_to_generate = min(
+            target,
+            max(records_to_generate, mixed_minimum),
+        )
+        real_records_to_use = min(
+            available,
+            target - records_to_generate,
+        )
+    else:
+        real_records_to_use = min(available, target)
+
     return StrategyDecision(
         strategy="real_plus_synthetic",
         reasons=gaps,
@@ -202,7 +231,7 @@ def select_strategy(
         generation_plan=GenerationPlan(
             domain=requirements.domain,
             target_record_count=target,
-            real_records_to_use=min(available, target),
+            real_records_to_use=real_records_to_use,
             records_to_generate=records_to_generate,
             missing_features=missing_features,
             missing_labels=missing_labels,

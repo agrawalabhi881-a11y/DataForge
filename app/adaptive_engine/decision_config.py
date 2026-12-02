@@ -10,6 +10,9 @@ class DecisionConfig(BaseModel):
     # A source is NEVER eligible until its license is verified.
     allowed_license_statuses: tuple[str, ...] = ("verified_open",)
 
+    # Synthetic share for an explicit "both" preference.
+    mixed_synthetic_ratio: float = Field(0.40, gt=0, lt=1)
+
     # Step 2: is the real data enough on its own? (failing any => real_plus_synthetic)
     min_record_ratio: float = Field(1.0, ge=0, le=1)
     min_feature_coverage: float = Field(1.0, ge=0, le=1)

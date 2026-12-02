@@ -177,7 +177,7 @@ def _canonicalize_source_columns(dataframe, domain: str):
     }
 
 
-def create_acquisition_runtime():
+def create_acquisition_runtime(db=None):
     """Create one shared registry for discovery and acquisition in this request."""
     from data_acquisition.connectors.github_connector import GitHubConnector
     from data_acquisition.connectors.uci_connector import UCIConnector
@@ -197,6 +197,48 @@ def create_acquisition_runtime():
         )),
     }
     registry = SourceRegistry()
+
+    # Restore persistent source identities before discovery.
+    if db is not None:
+        from app.models.data_source import DataSource
+
+        existing_sources = (
+            db.query(DataSource)
+            .order_by(DataSource.id)
+            .all()
+        )
+
+        for source in existing_sources:
+            metadata = source.source_metadata or {}
+            registry_source_id = metadata.get("registry_source_id")
+
+            if not registry_source_id:
+                continue
+
+            registry.register_source({
+                "source_id": str(registry_source_id),
+                "dataset_name": source.name,
+                "dataset_identifier": source.dataset_identifier,
+                "dataset_id": source.dataset_identifier,
+                "domain": source.domain,
+                "platform": source.platform,
+                "source_url": source.source_url,
+                "features": metadata.get("features") or [],
+                "description": metadata.get("description") or "",
+                "license": source.license_info,
+                "access_status": (
+                    "eligible"
+                    if source.license_status == "verified_open"
+                    else "restricted"
+                    if source.license_status == "restricted"
+                    else "unknown"
+                ),
+                "download_url": metadata.get("download_url"),
+                "data_url": metadata.get("data_url"),
+                "storage_uri": metadata.get("storage_uri"),
+                "checksum": metadata.get("checksum"),
+                "download_status": metadata.get("download_status") or "pending",
+            })
     discovery = DiscoveryService(
         discovery_engine=DatasetDiscoveryEngine(connectors=connectors),
         registry=registry,
@@ -212,12 +254,20 @@ def create_acquisition_runtime():
 
 def discover_sources(request, runtime):
     """Search configured public connectors and optionally crawl allowlisted request URLs."""
-    query_parts = [
-        request.requirements, request.domain.replace("_", " "),
-        *request.required_features, *request.required_labels,
-    ]
+    domain_queries = {
+        "phishing": "phishing URL",
+        "phishing_urls": "phishing URL",
+        "attack_logs": "cyber attack logs",
+        "vulnerable_code": "vulnerable code security dataset",
+        "user_behavior": "cybersecurity user behavior dataset",
+    }
+    search_query = domain_queries.get(
+        request.domain,
+        request.domain.replace("_", " "),
+    )
+
     candidates = runtime["discovery"].search_datasets({
-        "query": " ".join(str(x) for x in query_parts if x),
+        "query": search_query,
         "description": request.requirements,
         "domain": request.domain,
         "record_count": request.record_count,
@@ -315,6 +365,7 @@ def process_and_assess(request, acquired):
             frame = normalized.dataframe
             frame["_dataforge_source_id"] = str(item.get("source_id"))
             frame["_dataforge_source_platform"] = str(item.get("platform") or "")
+            frame["_dataforge_dataset_id"] = str(item.get("dataset_id") or "")
             frames.append(frame)
             source_files.append({
                 "source_id": item.get("source_id"),
@@ -350,7 +401,7 @@ def process_and_assess(request, acquired):
     combined, schema_mapping = _canonicalize_source_columns(combined, request.domain)
     warnings.extend(schema_mapping.get("warnings", []))
     steps = []
-    if request.domain == "phishing" and "url" in combined:
+    if request.domain in {"phishing", "phishing_urls"} and "url" in combined:
         from data_engineering.domain_processing.phishing import process_phishing
         steps.append(ProcessingStep("phishing_feature_extraction", process_phishing))
     elif request.domain == "attack_logs" and "timestamp" in combined:
@@ -365,12 +416,81 @@ def process_and_assess(request, acquired):
     else:
         warnings.append(f"No domain processor applied: expected canonical columns for {request.domain} were not present.")
 
-    steps.append(ProcessingStep("cross_source_duplicate_removal", deduplicate_dataset))
+    if request.domain in {"phishing", "phishing_urls"} and "url" in combined.columns:
+        steps.append(ProcessingStep(
+            "cross_source_duplicate_removal",
+            deduplicate_dataset,
+            parameters={"subset": ["normalized_url"]},
+        ))
+    else:
+        steps.append(ProcessingStep(
+            "cross_source_duplicate_removal",
+            deduplicate_dataset,
+        ))
     processed = process_dataset(combined, steps, dataset_id=f"request-{request.id}", domain=request.domain)
     frame = processed.dataframe
 
+    label_normalization = {
+        "operation": "source_aware_label_normalization",
+        "mappings": [],
+        "rows_normalized": 0,
+    }
+
+    # UCI dataset 967 defines 0 as phishing and 1 as legitimate.
+    # Apply this mapping only to rows originating from that exact dataset.
+    if (
+        request.domain in {"phishing", "phishing_urls"}
+        and "label" in frame.columns
+        and "_dataforge_source_platform" in frame.columns
+        and "_dataforge_dataset_id" in frame.columns
+    ):
+        uci_967_mask = (
+            frame["_dataforge_source_platform"]
+            .astype("string")
+            .str.casefold()
+            .eq("uci")
+            & frame["_dataforge_dataset_id"].astype("string").eq("967")
+        )
+
+        if uci_967_mask.any():
+            numeric_labels = pd.to_numeric(
+                frame.loc[uci_967_mask, "label"],
+                errors="coerce",
+            )
+
+            non_null_labels = frame.loc[uci_967_mask, "label"].notna()
+            unsupported = set(
+                numeric_labels.loc[non_null_labels].dropna().unique()
+            ) - {0, 1}
+
+            if unsupported or numeric_labels.loc[non_null_labels].isna().any():
+                raise ValueError(
+                    "UCI dataset 967 contains unsupported phishing labels: "
+                    f"{sorted(map(str, unsupported))}"
+                )
+
+            normalized = numeric_labels.map({
+                0: "phishing",
+                1: "legitimate",
+            })
+
+            # The earlier generic normalization may have created this column
+            # with an integer dtype. Canonical labels are strings.
+            frame["normalized_label"] = frame["normalized_label"].astype("object")
+            frame.loc[uci_967_mask, "normalized_label"] = normalized.astype("object")
+
+            label_normalization = {
+                "operation": "source_aware_label_normalization",
+                "source": "UCI dataset 967",
+                "mappings": [
+                    {"original": 0, "normalized": "phishing"},
+                    {"original": 1, "normalized": "legitimate"},
+                ],
+                "rows_normalized": int(normalized.notna().sum()),
+            }
+
     validity_rules = {}
-    if request.domain == "phishing" and "url" in frame:
+    if request.domain in {"phishing", "phishing_urls"} and "url" in frame:
         validity_rules["url"] = "url"
     elif request.domain == "attack_logs":
         for col, rule in {
@@ -416,8 +536,16 @@ def process_and_assess(request, acquired):
         return max(0.0, min(1.0, float(metric.get("score") or 0.0) / 100.0))
 
     labels = {}
-    if "label" in frame:
-        labels = {str(k): int(v) for k, v in frame["label"].value_counts(dropna=True).items()}
+    label_column = (
+        "normalized_label"
+        if "normalized_label" in frame.columns
+        else "label"
+    )
+    if label_column in frame.columns:
+        labels = {
+            str(k): int(v)
+            for k, v in frame[label_column].value_counts(dropna=True).items()
+        }
     relevance = [float(x.get("relevance_score") or 0) for x in acquired if x.get("relevance_score") is not None]
     assessment = RealDataAssessment(
         available_record_count=len(frame),
@@ -450,6 +578,7 @@ def process_and_assess(request, acquired):
                 ),
                 None,
             ),
+            "label_normalization": label_normalization,
         },
         "source_files": source_files,
         "warnings": warnings,
