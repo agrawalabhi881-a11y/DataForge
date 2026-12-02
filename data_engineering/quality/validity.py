@@ -39,5 +39,11 @@ def assess_validity(df: pd.DataFrame, rules: dict[str, str] | None = None) -> di
             raise ValueError(f"Unsupported validity rule: {kind}")
     invalid = {col: int((~df[col].map(lambda x: _valid(x, kind))).sum()) for col, kind in rules.items()}
     total = len(df) * len(rules)
-    return {"score": round(100 * (total - sum(invalid.values())) / total, 2) if total else 100.0,
-            "invalid_by_column": invalid, "checked_cells": total}
+    assessed = bool(rules) and total > 0
+    return {
+        "score": round(100 * (total - sum(invalid.values())) / total, 2) if assessed else None,
+        "status": "assessed" if assessed else "not_assessed",
+        "checked_cells": total,
+        "invalid_by_column": invalid,
+        "record_count": len(df),
+    }
