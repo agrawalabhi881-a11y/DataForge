@@ -394,6 +394,7 @@ def _execute(db: Session, request: DatasetRequest) -> None:
                 "mock": False,
                 "quality_report": report,
                 "processing": processed["processing"],
+                "dataset_merge": merge_result.report,
                 "source_files": processed["source_files"],
                 "requirement_parsing": {
                     "status": parsing.get("status"),
@@ -424,6 +425,7 @@ def _execute(db: Session, request: DatasetRequest) -> None:
         ))
         stage.message = (
             f"Created {dataset.dataset_code}: {actual_count} persisted record(s) "
-            f"({source_type}; {int(generated['generated_count']) if generated else 0} synthetic). "
+            f"({merge_result.report['real_records']} real, "
+            f"{merge_result.report['synthetic_records']} synthetic). "
             f"Final quality status: {quality_status}."
         )
