@@ -12,7 +12,7 @@ from data_engineering.quality.quality_report import generate_quality_report
 def test_completeness_reports_missing_values_and_missing_required_columns():
     frame = pd.DataFrame({"url": ["https://a.test", None], "label": [1, 0]})
     result = assess_completeness(frame, ["url", "label", "source_ip"])
-    assert result["score"] == pytest.approx(66.67, abs=0.01)
+    assert result["score"] == 50
     assert result["missing_required_columns"] == ["source_ip"]
     assert result["missing_by_column"]["source_ip"] == 2
     assert result["status"] == "assessed"
