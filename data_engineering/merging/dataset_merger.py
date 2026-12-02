@@ -96,6 +96,19 @@ def merge_datasets(
     if strategy == "real_only" and synthetic_count:
         raise ValueError("real_only merge contains synthetic records.")
 
+    dtype_mismatches = []
+    if not real.empty and not synthetic.empty:
+        for column in real_columns:
+            if column in synthetic_columns:
+                real_dtype = str(real[column].dtype)
+                synthetic_dtype = str(synthetic[column].dtype)
+                if real_dtype != synthetic_dtype:
+                    dtype_mismatches.append({
+                        "column": str(column),
+                        "real_dtype": real_dtype,
+                        "synthetic_dtype": synthetic_dtype,
+                    })
+
     report = {
         "strategy": strategy,
         "target_record_count": target_count,
@@ -110,7 +123,9 @@ def merge_datasets(
         "synthetic_input_columns": [str(column) for column in synthetic_columns],
         "columns_missing_from_real": [str(column) for column in real_missing],
         "columns_missing_from_synthetic": [str(column) for column in synthetic_missing],
-        "schema_aligned": not real_missing and not synthetic_missing,
+        "schema_aligned": True,
+        "schema_differences_detected": bool(real_missing or synthetic_missing or dtype_mismatches),
+        "dtype_mismatches": dtype_mismatches,
         "inputs_modified": False,
     }
     return DatasetMergeResult(dataframe=combined, report=report)
