@@ -98,12 +98,22 @@ class AcquisitionService:
                 "dataset_name": dataset_id,
                 "dataset_identifier": dataset_id,
                 "domain": domain,
-                "source_url": download_url,
+                "source_url": download_url or (
+                    dataset_id if str(dataset_id).startswith(("http://", "https://")) else None
+                ),
                 "platform": connector_name,
             }
         )
         resolved_domain = domain or (source_record or {}).get("domain")
-        resolved_url = download_url or (source_record or {}).get("download_url")
+        resolved_url = (
+            download_url
+            or (source_record or {}).get("download_url")
+            or (
+                dataset_id
+                if str(dataset_id).startswith(("http://", "https://"))
+                else None
+            )
+        )
         resolved_platform = (
             connector_name or (source_record or {}).get("platform") or ""
         ).lower()
