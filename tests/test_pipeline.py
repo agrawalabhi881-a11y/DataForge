@@ -6,8 +6,8 @@ def test_pipeline_run(api, finished):
 
     stages = api.get(f"/api/v1/requests/{rid}/stages").json()
     assert [s["stage"] for s in stages] == [
-        "source_discovery", "acquisition", "data_processing",
-        "strategy_selection", "generation", "dataset_build",
+        "requirement_parsing", "source_discovery", "acquisition",
+        "data_processing", "strategy_selection", "generation", "dataset_build",
     ]
     assert all(s["status"] == "completed" for s in stages)
 
