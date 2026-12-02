@@ -33,7 +33,8 @@ def test_mixed_merge_aligns_different_schemas_and_preserves_provenance():
     assert result.report["columns_missing_from_synthetic"] == []
     assert result.report["real_records"] == 2
     assert result.report["synthetic_records"] == 2
-    assert result.report["schema_aligned"] is False
+    assert result.report["schema_aligned"] is True
+    assert result.report["schema_differences_detected"] is True
 
 
 def test_merge_does_not_mutate_input_frames():
