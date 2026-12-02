@@ -321,8 +321,9 @@ def _execute(db: Session, request: DatasetRequest) -> None:
         from data_engineering.validation.final_validator import validate_final_dataset
 
         final_validation = validate_final_dataset(
-            output_frame,
+            export_frame,
             target_count=request.record_count,
+            provenance_dataframe=output_frame,
             required_features=list(request.required_features),
             required_labels=list(request.required_labels),
             quality_report=report,
