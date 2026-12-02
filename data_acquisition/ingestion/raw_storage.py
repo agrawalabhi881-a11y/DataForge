@@ -61,6 +61,13 @@ class RawStorageManager:
 
         dest_dir = self.get_source_dir(domain=domain, source_id=source_id)
         filename = target_filename or src_path.name
+        # Never allow caller-supplied names to escape the source directory.
+        filename = str(filename).replace("\\\\", "/").split("/")[-1].strip()
+        if filename in {"", ".", ".."}:
+            raise ValueError("target_filename must be a plain file name.")
+        filename = "".join(ch if ch.isalnum() or ch in "._-" else "_" for ch in filename)
+        if filename in {"", ".", ".."}:
+            raise ValueError("target_filename contains no usable characters.")
         dest_path = dest_dir / filename
 
         if dest_path.exists() and not overwrite:
