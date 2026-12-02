@@ -318,11 +318,19 @@ def _execute(db: Session, request: DatasetRequest) -> None:
         report = module_integrations.assess_output_quality(
             request, export_frame, processed.get("validity_rules", {})
         )
-        quality_status = "pending"
-        if report.get("quality_status") == "validated":
-            quality_status = "validated"
-        elif report.get("quality_status") == "needs_improvement":
-            quality_status = "failed"
+        from data_engineering.validation.final_validator import validate_final_dataset
+
+        final_validation = validate_final_dataset(
+            output_frame,
+            target_count=request.record_count,
+            required_features=list(request.required_features),
+            required_labels=list(request.required_labels),
+            quality_report=report,
+        )
+        report["final_validation"] = final_validation
+        warnings.extend(final_validation["warnings"])
+        warnings.extend(final_validation["errors"])
+        quality_status = "validated" if final_validation["passed"] else "failed"
 
         visible_features = [
             str(column) for column in export_frame.columns
