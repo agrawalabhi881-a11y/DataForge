@@ -283,20 +283,18 @@ def _execute(db: Session, request: DatasetRequest) -> None:
         if decision.strategy == "real_only":
             synthetic_frame = None
 
-        frames = [frame for frame in (real_frame, synthetic_frame) if frame is not None and not frame.empty]
-        if not frames:
-            raise RuntimeError(
-                "Pipeline produced no usable records: no real rows were acquired and "
-                "the selected strategy produced no synthetic rows."
+        from data_engineering.merging.dataset_merger import merge_datasets
+
+        try:
+            merge_result = merge_datasets(
+                real_frame,
+                synthetic_frame,
+                strategy=decision.strategy,
+                target_count=request.record_count,
             )
-        import pandas as pd
-        output_frame = pd.concat(frames, ignore_index=True, sort=False)
-        output_frame = output_frame.head(request.record_count).copy()
-        if decision.strategy != "real_only" and len(output_frame) != request.record_count:
-            raise RuntimeError(
-                f"Selected strategy requires {request.record_count} records, but only "
-                f"{len(output_frame)} could be assembled."
-            )
+        except (TypeError, ValueError) as exc:
+            raise RuntimeError(f"Dataset merge failed: {exc}") from exc
+        output_frame = merge_result.dataframe
 
         has_real = bool((output_frame.get("_dataforge_source_type") == "real").any()) if "_dataforge_source_type" in output_frame else False
         has_synthetic = bool((output_frame.get("_dataforge_source_type") == "synthetic").any()) if "_dataforge_source_type" in output_frame else False
