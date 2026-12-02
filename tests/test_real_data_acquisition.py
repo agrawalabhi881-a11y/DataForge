@@ -139,3 +139,30 @@ def test_connector_resolution_uses_platform_aliases():
     assert service._resolve_connector("OpenData") is service.connectors["open_data"]
     assert service._resolve_connector("GitHub") is service.connectors["github"]
     assert service._resolve_connector("unknown") is None
+
+
+def test_raw_storage_filename_cannot_escape_source_directory(tmp_path):
+    import pytest
+
+    source = tmp_path / "input.csv"
+    source.write_text("a,b\n1,2\n", encoding="utf-8")
+    storage = RawStorageManager(str(tmp_path / "storage"))
+
+    with pytest.raises(FileNotFoundError):
+        # A traversal-looking name is reduced to a safe basename; the copy itself
+        # must remain inside the source directory.
+        storage.store_raw_file(
+            source_file=source,
+            domain="../outside",
+            source_id="SRC_001",
+            target_filename="../../outside.csv",
+        )
+
+    stored = storage.store_raw_file(
+        source_file=source,
+        domain="../outside",
+        source_id="SRC_001",
+        target_filename="../../inside.csv",
+    )
+    assert stored.name == "inside.csv"
+    assert storage.raw_root in stored.parents
