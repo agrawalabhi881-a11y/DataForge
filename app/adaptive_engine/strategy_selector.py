@@ -50,7 +50,7 @@ def select_strategy(
     allow_fallback = requirements.allow_synthetic_fallback
 
     # Explicit synthetic preferences are authoritative, not merely scoring hints.
-    if preference in {"synthetic_only", "synthetic_preferred"}:
+    if preference == "synthetic_only":
         reasons = [
             f"User preference is {preference}; real records will not be mixed into this dataset."
         ]
@@ -146,12 +146,16 @@ def select_strategy(
     if present_shortfalls:
         gaps.append(f"Under-represented labels (records still needed): {present_shortfalls}")
 
-    if not gaps and preference == "both":
+    if not gaps and preference in {"both", "synthetic_preferred"}:
         # Honour an explicit request to combine sources even when real data is
         # sufficient: reserve one row for synthetic data and keep the rest real.
         return StrategyDecision(
             strategy="real_plus_synthetic",
-            reasons=["The request explicitly asks to combine real and synthetic data."],
+            reasons=[
+                "The request prefers synthetic data while retaining eligible real data."
+                if preference == "synthetic_preferred"
+                else "The request explicitly asks to combine real and synthetic data."
+            ],
             warnings=warnings,
             metrics=metrics,
             generation_plan=GenerationPlan(
