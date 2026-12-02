@@ -29,3 +29,40 @@ def test_pipeline_creates_a_dataset(api, finished):
     assert datasets[0]["source_type"] == "mixed"
     assert datasets[0]["record_count"] == 50000
     assert datasets[0]["quality_status"] == "validated"
+
+def test_request_fails_when_dataset_quality_is_not_validated(
+    api, make_project, make_request, monkeypatch
+):
+    from app.models.dataset import Dataset
+    from app.services import pipeline_service
+
+    project = make_project()
+    request = make_request(project["id"])
+
+    def persist_unvalidated_dataset(db, dataset_request):
+        db.add(Dataset(
+            project_id=dataset_request.project_id,
+            request_id=dataset_request.id,
+            name="Unvalidated test dataset",
+            domain=dataset_request.domain,
+            dataset_type=f"{dataset_request.domain}_dataset",
+            record_count=1,
+            features=[],
+            storage_uri="storage/processed/unvalidated.csv",
+            file_format="csv",
+            stage="processed",
+            source_type="synthetic",
+            quality_status="failed",
+        ))
+        db.commit()
+
+    monkeypatch.setattr(pipeline_service, "_execute", persist_unvalidated_dataset)
+    response = api.post(f"/api/v1/requests/{request['id']}/run")
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "failed"
+    datasets = api.get(
+        f"/api/v1/datasets?request_id={request['id']}"
+    ).json()
+    assert len(datasets) == 1
+    assert datasets[0]["quality_status"] == "failed"
