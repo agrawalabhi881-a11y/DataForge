@@ -303,7 +303,7 @@ def process_and_assess(request, acquired):
     from data_engineering.normalization.data_normalizer import normalize_dataframe
     from data_engineering.services.processing_service import ProcessingStep, process_dataset
     from data_engineering.services.quality_service import assess_dataset_quality
-    from data_engineering.cleaning.duplicate_removal import remove_duplicates
+    from data_engineering.cleaning.deduplication_service import deduplicate_dataset
     from app.schemas.strategy import RealDataAssessment
 
     frames, source_files, warnings, normalization_reports = [], [], [], []
@@ -365,7 +365,7 @@ def process_and_assess(request, acquired):
     else:
         warnings.append(f"No domain processor applied: expected canonical columns for {request.domain} were not present.")
 
-    steps.append(ProcessingStep("exact_duplicate_removal", lambda frame: remove_duplicates(frame)))
+    steps.append(ProcessingStep("cross_source_duplicate_removal", deduplicate_dataset))
     processed = process_dataset(combined, steps, dataset_id=f"request-{request.id}", domain=request.domain)
     frame = processed.dataframe
 
@@ -441,6 +441,15 @@ def process_and_assess(request, acquired):
             "metadata": processed.metadata,
             "schema_mapping": schema_mapping,
             "normalization": normalization_reports,
+            "deduplication": next(
+                (
+                    item.get("transformations", [{}])[0]
+                    for item in processed.steps
+                    if item.get("name") == "cross_source_duplicate_removal"
+                    and item.get("transformations")
+                ),
+                None,
+            ),
         },
         "source_files": source_files,
         "warnings": warnings,
