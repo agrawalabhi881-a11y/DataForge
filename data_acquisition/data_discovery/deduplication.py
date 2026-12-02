@@ -24,10 +24,10 @@ class DatasetDeduplicator:
         platform = str(candidate.get("platform") or "").strip().lower()
         dataset_id = str(candidate.get("dataset_id") or candidate.get("dataset_identifier") or "").strip().lower()
         source_url = str(candidate.get("source_url") or candidate.get("url") or "").strip()
-        if source_url:
-            return ("url", self._normalize_url(source_url))
         if dataset_id:
             return ("id", platform, dataset_id)
+        if source_url:
+            return ("url", self._normalize_url(source_url))
         return None
 
     def deduplicate_sources(self, candidate_datasets: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
