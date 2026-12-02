@@ -8,7 +8,6 @@ import pandas as pd
 
 from data_engineering.cleaning.duplicate_removal import (
     DuplicateResult,
-    analyze_duplicates,
     remove_duplicates,
 )
 
@@ -83,6 +82,8 @@ def deduplicate_dataset(
         "rows_before": int(len(dataframe)),
         "rows_after": int(len(result.dataframe)),
         "rows_removed": int(len(result.duplicate_records)),
+        "total_records": int(result.statistics["total_records"]),
+        "duplicate_records": int(result.statistics["duplicate_records"]),
         "duplicate_percentage": result.statistics["duplicate_percentage"],
         "provenance_columns_excluded": report["provenance_columns_excluded"],
     }]
