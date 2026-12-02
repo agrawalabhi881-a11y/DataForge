@@ -22,6 +22,8 @@ class PartialDatasetRequirements(BaseModel):
 
     fields: list[FieldRequirement] | None = None
 
+    labels: list[str] | None = None
+
     data_preference: DataPreference | None = None
 
     allow_synthetic_fallback: bool | None = None
