@@ -170,6 +170,7 @@ def finished(api, make_project, make_request, monkeypatch):
     })
     monkeypatch.setattr(module_integrations, "assess_output_quality", lambda request, dataframe, rules: {
         "quality_status": "validated",
+        "overall_score": 95.0,
         "metrics": {
             "completeness": {"score": 90},
             "validity": {"score": 95},
