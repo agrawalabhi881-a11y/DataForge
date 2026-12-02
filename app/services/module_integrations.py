@@ -300,17 +300,19 @@ def process_and_assess(request, acquired):
     """Load raw files, run explicit domain processing, deduplicate and measure quality."""
     import pandas as pd
     from data_engineering.loaders.dataset_loader import load_dataset
+    from data_engineering.normalization.data_normalizer import normalize_dataframe
     from data_engineering.services.processing_service import ProcessingStep, process_dataset
     from data_engineering.services.quality_service import assess_dataset_quality
     from data_engineering.cleaning.duplicate_removal import remove_duplicates
     from app.schemas.strategy import RealDataAssessment
 
-    frames, source_files, warnings = [], [], []
+    frames, source_files, warnings, normalization_reports = [], [], [], []
     for item in acquired:
         try:
             path = Path(str(item["storage_uri"]))
             loaded = load_dataset(path)
-            frame = loaded.dataframe.copy(deep=True)
+            normalized = normalize_dataframe(loaded.dataframe)
+            frame = normalized.dataframe
             frame["_dataforge_source_id"] = str(item.get("source_id"))
             frame["_dataforge_source_platform"] = str(item.get("platform") or "")
             frames.append(frame)
@@ -320,6 +322,12 @@ def process_and_assess(request, acquired):
                 "storage_uri": str(path),
                 "checksum": item.get("checksum"),
                 "record_count": len(loaded.dataframe),
+                "loader_metadata": loaded.metadata,
+                "normalization": normalized.report,
+            })
+            normalization_reports.append({
+                "source_id": item.get("source_id"),
+                **normalized.report,
             })
         except Exception as exc:
             warnings.append(f"Could not load source {item.get('source_id')}: {exc}")
@@ -423,7 +431,13 @@ def process_and_assess(request, acquired):
         "assessment": assessment,
         "quality_report": quality,
         "validity_rules": validity_rules,
-        "processing": {"steps": processed.steps, "warnings": processed.warnings, "metadata": processed.metadata, "schema_mapping": schema_mapping},
+        "processing": {
+            "steps": processed.steps,
+            "warnings": processed.warnings,
+            "metadata": processed.metadata,
+            "schema_mapping": schema_mapping,
+            "normalization": normalization_reports,
+        },
         "source_files": source_files,
         "warnings": warnings,
     }
