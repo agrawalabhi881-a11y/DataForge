@@ -35,6 +35,7 @@ Extract these properties:
 - domain
 - target_records
 - fields (each with name, required, and description)
+- labels (class labels explicitly requested by the user)
 - data_preference
 - allow_synthetic_fallback
 - output_format
