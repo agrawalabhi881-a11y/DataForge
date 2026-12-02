@@ -170,12 +170,28 @@ def _execute(db: Session, request: DatasetRequest) -> None:
 
     # Failed downloads and unsupported formats are never treated as real data.
     with tracked_stage(db, request.id, "acquisition") as stage:
-        acquired, acquisition_warnings = module_integrations.acquire_sources(
-            request,
-            candidates,
-            runtime,
-            record_limit=real_record_limit,
+        acquisition_function = module_integrations.acquire_sources
+        acquisition_parameters = inspect.signature(acquisition_function).parameters
+        accepts_record_limit = (
+            "record_limit" in acquisition_parameters
+            or any(
+                parameter.kind == inspect.Parameter.VAR_KEYWORD
+                for parameter in acquisition_parameters.values()
+            )
         )
+        if accepts_record_limit:
+            acquired, acquisition_warnings = acquisition_function(
+                request,
+                candidates,
+                runtime,
+                record_limit=real_record_limit,
+            )
+        else:
+            acquired, acquisition_warnings = acquisition_function(
+                request,
+                candidates,
+                runtime,
+            )
         warnings.extend(acquisition_warnings)
         acquired_ids = {str(item.get("source_id")) for item in acquired}
         for candidate in candidates:
