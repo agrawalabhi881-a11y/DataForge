@@ -19,6 +19,16 @@ _DOMAIN_MAP = {
     "user_behavior": "user_behavior",
 }
 
+# Request-facing labels may be broader than the generator's internal classes.
+# The generated record keeps the exact requested label while its content is
+# produced from the closest explicitly supported class.
+_LABEL_ALIASES = {
+    "phishing": {"phishing": "malicious"},
+    "attack_logs": {"benign": "normal", "attack": "malicious"},
+    "vulnerable_code": {"insecure": "vulnerable", "safe": "secure"},
+    "user_behavior": {"benign": "normal", "attack": "malicious"},
+}
+
 
 def generate_synthetic_records(request, count: int, plan: Any = None):
     """Return a DataFrame of real SyntheticRecord outputs plus generation metadata."""
@@ -47,19 +57,39 @@ def generate_synthetic_records(request, count: int, plan: Any = None):
     engine = GenerationEngine(seed=seed)
     generator = engine.get_generator(domain)
 
-    requested_labels = list(getattr(plan, "required_labels", None) or request.required_labels or [])
+    requested_labels = [
+        str(label).strip()
+        for label in (getattr(plan, "required_labels", None) or request.required_labels or [])
+    ]
+    if any(not label for label in requested_labels):
+        raise ValueError("Requested labels must not be empty.")
+
+    supported_labels = tuple(getattr(generator, "SUPPORTED_LABELS", ()))
+    aliases = _LABEL_ALIASES.get(request.domain, {})
+    generator_labels: dict[str, str] = {}
+    for label in requested_labels:
+        normalized = label.casefold()
+        generator_label = aliases.get(normalized, normalized)
+        if generator_label not in supported_labels:
+            raise ValueError(
+                f"Unsupported label '{label}' for domain '{request.domain}'. "
+                f"Supported labels are: {supported_labels}; "
+                f"recognized aliases are: {sorted(aliases)}"
+            )
+        generator_labels[label] = generator_label
+
     minimums = dict(getattr(plan, "class_minimums", None) or {})
     label_counts: dict[str, int] = {}
     remaining = count
 
-    # Honour planned per-class minimums first, without exceeding the exact count.
+    # Honour planned per-requested-class minimums first, without exceeding count.
     for label in requested_labels:
         amount = max(0, int(minimums.get(label, 0)))
         amount = min(amount, remaining)
         if amount:
             label_counts[label] = amount
             remaining -= amount
-    # Distribute any remaining records evenly across explicitly requested labels.
+    # Distribute remaining records evenly across requested labels.
     if remaining and requested_labels:
         for index in range(remaining):
             label = requested_labels[index % len(requested_labels)]
@@ -68,8 +98,14 @@ def generate_synthetic_records(request, count: int, plan: Any = None):
 
     records = []
     if label_counts:
-        for label, amount in label_counts.items():
-            records.extend(engine.generate(domain, count=amount, label=label))
+        for requested_label, amount in label_counts.items():
+            generated_batch = engine.generate(
+                domain, count=amount, label=generator_labels[requested_label]
+            )
+            # Preserve the request-facing label (e.g. "phishing") in the dataset.
+            for record in generated_batch:
+                record.label = requested_label
+            records.extend(generated_batch)
     elif requested_labels:
         raise ValueError("Requested label distribution could not be generated.")
     else:
