@@ -29,7 +29,7 @@ def generate_quality_report(
         raise ValueError("minimum_score must be between 0 and 100")
 
     metrics = {
-        "completeness": assess_completeness(df, required_columns),
+        "completeness": assess_completeness(df, required_columns or None),
         "validity": assess_validity(df, validity_rules),
         "uniqueness": assess_uniqueness(df, unique_subset),
         "consistency": assess_consistency(df, allowed_values),
