@@ -41,6 +41,8 @@ def select_strategy(
         "quality": check.quality_scores(assessment),
         "relevance": assessment.relevance,
         "eligible_sources": len(eligible_ids),
+        "data_preference": requirements.data_preference,
+        "allow_synthetic_fallback": requirements.allow_synthetic_fallback,
         "gap_analysis": gap_analysis,
     }
     warnings = list(source_problems)
