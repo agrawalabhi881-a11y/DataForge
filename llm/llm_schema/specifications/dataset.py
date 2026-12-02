@@ -21,6 +21,8 @@ class DatasetSpecification(BaseModel):
 
     fields: list[FieldRequirement] = Field(min_length=1)
 
+    labels: list[str] = Field(default_factory=list)
+
     data_preference: DataPreference = DataPreference.REAL_PREFERRED
 
     allow_synthetic_fallback: bool = False
