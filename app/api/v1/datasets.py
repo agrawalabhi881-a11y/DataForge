@@ -1,4 +1,7 @@
+from pathlib import Path
+
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
 from app.core.security import get_current_user
@@ -73,7 +76,7 @@ def get_lineage(
 
 @router.post("/{dataset_id}/exports", response_model=ExportOut,
              status_code=status.HTTP_201_CREATED,
-             summary="Export a validated dataset (mock for now)")
+             summary="Create a real export file for a validated dataset")
 def create_export(
     dataset_id: int,
     body: ExportCreate,
@@ -85,6 +88,8 @@ def create_export(
         return dataset_service.create_export(db, dataset, body.file_format)
     except dataset_service.NotExportableError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc))
+    except dataset_service.ExportSourceError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc))
 
 
 @router.get("/{dataset_id}/exports", response_model=list[ExportOut],
@@ -108,3 +113,24 @@ def get_export(
     if export is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Export not found")
     return export
+
+
+@exports_router.get("/{export_id}/download", summary="Download an export file")
+def download_export(
+    export_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    export = dataset_service.get_owned_export(db, owner_id=user.id, export_id=export_id)
+    if export is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Export not found")
+    if export.status != "completed" or not export.export_location:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Export is not ready for download")
+    path = Path(export.export_location)
+    if not path.is_file():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Export file is missing")
+    return FileResponse(
+        path=path,
+        filename=path.name,
+        media_type="application/octet-stream",
+    )
