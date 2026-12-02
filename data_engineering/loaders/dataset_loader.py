@@ -157,17 +157,24 @@ def load_dataset(
 
     if columns is not None and (
         not isinstance(columns, list)
-        or not all(isinstance(c, str) for c in columns)
+        or not all(isinstance(c, str) and c.strip() for c in columns)
     ):
         raise TypeError(
-            "columns must be a list of strings or None."
+            "columns must be a list of non-empty strings or None."
         )
+    if columns is not None and len(columns) != len(set(columns)):
+        raise ValueError("columns cannot contain duplicate names.")
 
     if extension == ".csv":
-        if columns is None:
-            dataframe = load_csv(path)
-        else:
-            dataframe = load_csv(path, usecols=columns)
+        try:
+            if columns is None:
+                dataframe = load_csv(path)
+            else:
+                dataframe = load_csv(path, usecols=columns)
+        except ValueError:
+            raise
+        except Exception as error:
+            raise ValueError(f"Unable to load CSV dataset: {path.name}") from error
         metadata = extract_csv_metadata(dataframe, path)
 
     elif extension == ".tsv":
@@ -185,6 +192,11 @@ def load_dataset(
 
     elif extension in {".json", ".jsonl"}:
         dataframe = load_json(path)
+        if columns is not None:
+            missing = [column for column in columns if column not in dataframe.columns]
+            if missing:
+                raise ValueError(f"Columns not found in JSON dataset: {missing}")
+            dataframe = dataframe.loc[:, columns].copy()
         metadata = extract_json_metadata(dataframe, path)
 
     elif extension == ".parquet":
@@ -280,6 +292,13 @@ def load_dataset_in_batches(
         raise ValueError(
             f"Batch loading is not supported for {extension}."
         )
+    if columns is not None and (
+        not isinstance(columns, list)
+        or not all(isinstance(column, str) and column.strip() for column in columns)
+    ):
+        raise TypeError("columns must be a list of non-empty strings or None.")
+    if columns is not None and len(columns) != len(set(columns)):
+        raise ValueError("columns cannot contain duplicate names.")
 
     if sheet_name != 0 and extension not in {".xlsx", ".xlsm"}:
         raise ValueError(
