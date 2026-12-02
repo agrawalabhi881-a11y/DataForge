@@ -17,7 +17,9 @@ from app.schemas.strategy import Requirements, SourceEligibility
 from app.services import module_integrations
 from app.services.synthetic_generation import generate_synthetic_records
 from app.services.lineage_integration import build_lineage_manifest
+import logging
 
+logger = logging.getLogger(__name__)
 
 class InvalidStateError(Exception):
     """The request is not in a state that allows this action."""
@@ -81,6 +83,7 @@ def run_pipeline(db: Session, request: DatasetRequest) -> DatasetRequest:
         )
         db.commit()
     except Exception:
+        logger.exception("Pipeline failed for request_id=%s", request_id)
         db.rollback()
         request = db.get(DatasetRequest, request_id)
         request.status = "failed"

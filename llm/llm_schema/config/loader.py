@@ -11,15 +11,20 @@ from llm_schema.config.provider import (
 )
 
 
+
 def load_provider_settings(
     env_file: str | Path | None = None,
 ) -> LLMProviderSettings:
-    """Load LLM provider settings from environment variables."""
+    """Load LLM provider settings from the specified env file.
 
-    if env_file is not None:
-        load_dotenv(dotenv_path=env_file, override=False)
-    else:
-        load_dotenv(override=False)
+    By default, load the .env file from the DataForge project root.
+    Existing environment variables take precedence.
+    """
+    project_root = Path(__file__).resolve().parents[3]
+    root_env_file = project_root / ".env"
+
+    dotenv_file = Path(env_file).resolve() if env_file is not None else root_env_file
+    load_dotenv(dotenv_path=dotenv_file, override=False)
 
     provider_env = {
         LLMProvider.GEMINI: ("GEMINI_API_KEY", "GEMINI_MODEL"),
