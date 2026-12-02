@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 
 import pytest
+from pathlib import Path
 import pandas as pd
 from app.schemas.strategy import RealDataAssessment
 from app.services import module_integrations
@@ -177,9 +178,15 @@ def finished(api, make_project, make_request, monkeypatch):
         },
         "warnings": [],
     })
-    monkeypatch.setattr("app.services.pipeline_service._write_dataset", lambda *args: "storage/processed/test.parquet")
+    def write_test_dataset(dataframe, dataset_code, output_format):
+        path = Path("storage") / "processed" / f"{dataset_code}.csv"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        dataframe.to_csv(path, index=False)
+        return path.as_posix()
+
+    monkeypatch.setattr("app.services.pipeline_service._write_dataset", write_test_dataset)
     project = make_project()
-    request = make_request(project["id"])
+    request = make_request(project["id"], output_format="csv")
     run = api.post(f"/api/v1/requests/{request['id']}/run")
     assert run.status_code == 200 and run.json()["status"] == "completed", run.text
     return SimpleNamespace(project_id=project["id"], request_id=request["id"])
