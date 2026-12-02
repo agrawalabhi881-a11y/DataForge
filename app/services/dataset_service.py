@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from pathlib import Path
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -58,16 +59,61 @@ class NotExportableError(Exception):
     """The dataset has not passed quality validation."""
 
 
+class ExportSourceError(Exception):
+    """The persisted dataset artifact is missing or cannot be read."""
+
+
 def create_export(db: Session, dataset: Dataset, file_format: str) -> Export:
     if dataset.quality_status != "validated":
         raise NotExportableError(
             f"Dataset is '{dataset.quality_status}', only validated datasets can be exported"
         )
-    # Mock export: a real worker will write the file and fill in the real location.
+    if not dataset.storage_uri:
+        raise ExportSourceError("The dataset has no persisted artifact to export.")
+
+    source = Path(dataset.storage_uri)
+    if not source.is_file():
+        raise ExportSourceError(f"The persisted dataset file is missing: {source}")
+
+    try:
+        import pandas as pd
+
+        source_format = source.suffix.lower().lstrip(".")
+        readers = {
+            "csv": pd.read_csv,
+            "json": lambda path: pd.read_json(path, orient="records"),
+            "jsonl": lambda path: pd.read_json(path, orient="records", lines=True),
+            "parquet": pd.read_parquet,
+            "xlsx": pd.read_excel,
+        }
+        if source_format not in readers:
+            raise ExportSourceError(f"Unsupported source dataset format: {source_format}")
+        frame = readers[source_format](source)
+
+        export_root = Path("storage") / "exports"
+        export_root.mkdir(parents=True, exist_ok=True)
+        export_path = export_root / f"{dataset.dataset_code or f'dataset_{dataset.id}'}.{file_format}"
+        if file_format == "csv":
+            frame.to_csv(export_path, index=False)
+        elif file_format == "json":
+            frame.to_json(export_path, orient="records", date_format="iso")
+        elif file_format == "jsonl":
+            frame.to_json(export_path, orient="records", lines=True, date_format="iso")
+        elif file_format == "parquet":
+            frame.to_parquet(export_path, index=False)
+        elif file_format == "xlsx":
+            frame.to_excel(export_path, index=False)
+        else:
+            raise ExportSourceError(f"Unsupported export format: {file_format}")
+    except ExportSourceError:
+        raise
+    except Exception as exc:
+        raise ExportSourceError(f"Could not create {file_format} export: {exc}") from exc
+
     export = Export(
         dataset_id=dataset.id,
         file_format=file_format,
-        export_location=f"mock://exports/{dataset.dataset_code}.{file_format}",
+        export_location=export_path.as_posix(),
         status="completed",
         completed_at=datetime.now(timezone.utc),
     )
