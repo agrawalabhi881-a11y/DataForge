@@ -399,6 +399,12 @@ def _execute(db: Session, request: DatasetRequest) -> None:
                     "data_preference": parsing.get("data_preference"),
                     "allow_synthetic_fallback": parsing.get("allow_synthetic_fallback"),
                 },
+                "strategy_analysis": {
+                    "strategy": decision.strategy,
+                    "reasons": decision.reasons,
+                    "warnings": decision.warnings,
+                    "metrics": decision.metrics,
+                },
                 "synthetic_generation": {
                     "mocked": False,
                     "planned_records": generate_count,
