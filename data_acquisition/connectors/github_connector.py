@@ -8,6 +8,7 @@ from urllib.parse import quote
 from urllib.request import Request, urlopen
 from dotenv import load_dotenv
 from data_acquisition.connectors.base_connector import BaseConnector
+from data_acquisition.ingestion.streaming_download import download_resource
 
 logger = logging.getLogger(__name__)
 
@@ -160,7 +161,7 @@ class GitHubConnector(BaseConnector):
             "updated_at": repo_data.get("updated_at"),
         }
 
-    def download(self, dataset_id: str, filename: Optional[str] = None) -> Optional[str]:
+    def download(self, dataset_id: str, filename: Optional[str] = None, max_records: Optional[int] = None) -> Optional[str]:
         """
         Downloads a specific file from a public GitHub repository using `dataset_id` ('owner/repo')
         and `filename` (path inside the repo). If `filename` is omitted, selects the first
@@ -208,23 +209,29 @@ class GitHubConnector(BaseConnector):
         local_filename = Path(target_path_in_repo).name
         output_file = target_dir / local_filename
 
-        self.logger.info(f"Downloading '{target_path_in_repo}' from '{dataset_id}' to '{output_file}'...")
-        request = Request(raw_url, headers=self._build_headers(accept="application/octet-stream"))
-
+        self.logger.info(
+            "Downloading '%s' from '%s' (record limit: %s)",
+            target_path_in_repo,
+            dataset_id,
+            max_records,
+        )
+        request_headers = self._build_headers(accept="application/octet-stream")
         try:
-            with urlopen(request, timeout=60) as response, open(output_file, "wb") as out_f:
-                while True:
-                    chunk = response.read(8192)
-                    if not chunk:
-                        break
-                    out_f.write(chunk)
-
-            self.logger.info(f"Successfully downloaded GitHub file to: {output_file}")
+            download_resource(
+                raw_url,
+                output_file,
+                headers=request_headers,
+                max_records=max_records,
+                timeout=60,
+                chunk_size=8192,
+            )
             return str(output_file)
+        except ValueError:
+            output_file.unlink(missing_ok=True)
+            raise
         except Exception as exc:
             self.logger.error(f"Failed to download '{raw_url}': {exc}")
-            if output_file.exists():
-                output_file.unlink(missing_ok=True)
+            output_file.unlink(missing_ok=True)
             return None
 
     def download_dataset(self, dataset_ref: str, filename: Optional[str] = None) -> Optional[str]:

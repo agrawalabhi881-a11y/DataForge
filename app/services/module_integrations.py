@@ -319,30 +319,56 @@ def discover_sources(request, runtime):
     return candidates
 
 
-def acquire_sources(request, candidates, runtime):
-    """Acquire only sources whose license checker returned an eligible status."""
+def acquire_sources(request, candidates, runtime, record_limit=None):
+    """Acquire eligible sources up to one shared record budget across all sources."""
     eligible = [
         item for item in candidates
         if item.get("access_status") == "eligible" and item.get("source_id")
     ]
     acquired, warnings = [], []
+    remaining = None if record_limit is None else max(0, int(record_limit))
+
     for candidate in eligible[:3]:
+        if remaining == 0:
+            break
+
+        candidate["acquisition_attempted"] = True
         result = runtime["acquisition"].acquire_dataset(
             dataset_id=str(candidate["source_id"]),
             connector_name=str(candidate.get("platform") or "").lower(),
             domain=request.domain,
+            record_limit=remaining,
         )
+        candidate["acquisition_result"] = result
         if result.get("status") == "completed" and result.get("storage_uri"):
+            actual_count = result.get("record_count")
+            if remaining is not None and (
+                actual_count is None or int(actual_count) < 1
+            ):
+                warnings.append(
+                    f"Acquisition from {candidate.get('dataset_name')} produced no "
+                    "countable records; it was not included in the real-data budget."
+                )
+                continue
             acquired.append({**candidate, **result})
+            if remaining is not None:
+                remaining = max(0, remaining - int(actual_count))
         else:
             warnings.append(
                 f"Acquisition failed for {candidate.get('dataset_name')}: "
                 f"{result.get('error') or 'unknown error'}"
             )
+
     if not candidates:
         warnings.append("No candidates discovered from configured public connectors.")
     elif not eligible:
         warnings.append("No candidate had a recognized permissive license; no source was acquired.")
+    if remaining is not None and remaining > 0 and eligible:
+        warnings.append(
+            f"Real-source acquisition supplied fewer than the requested {record_limit} "
+            f"records ({record_limit - remaining} acquired); the strategy stage must "
+            "account for the shortfall."
+        )
     return acquired, warnings
 
 

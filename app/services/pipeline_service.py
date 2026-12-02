@@ -1,5 +1,6 @@
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from math import ceil
 from pathlib import Path
 import json
 
@@ -7,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.adaptive_engine.strategy_selector import select_strategy
+from app.adaptive_engine.decision_config import DEFAULT_CONFIG
 from app.models.dataset import Dataset
 from app.models.dataset_request import DatasetRequest
 from app.models.job import AcquisitionJob, GenerationJob
@@ -143,31 +145,72 @@ def _execute(db: Session, request: DatasetRequest) -> None:
             source_rows[str(candidate.get("source_id"))] = source
         stage.message = f"Discovered {len(candidates)} candidate source(s)."
 
-    # 3. Persist actual acquisition outcomes. Failed downloads are not treated as real data.
+    # 3. Bound external acquisition to the real-data share needed by the request.
+    # For an explicit mixed request, reserve the configured synthetic share up front.
+    requested_preference = parsing.get("data_preference") or "real_preferred"
+    if requested_preference == "synthetic_only":
+        real_record_limit = 0
+    elif requested_preference == "both":
+        synthetic_target = ceil(
+            request.record_count * DEFAULT_CONFIG.mixed_synthetic_ratio
+        )
+        real_record_limit = max(1, request.record_count - synthetic_target)
+    else:
+        real_record_limit = request.record_count
+
+    # Failed downloads and unsupported formats are never treated as real data.
     with tracked_stage(db, request.id, "acquisition") as stage:
-        acquired, acquisition_warnings = module_integrations.acquire_sources(request, candidates, runtime)
+        acquired, acquisition_warnings = module_integrations.acquire_sources(
+            request,
+            candidates,
+            runtime,
+            record_limit=real_record_limit,
+        )
         warnings.extend(acquisition_warnings)
         acquired_ids = {str(item.get("source_id")) for item in acquired}
         for candidate in candidates:
-            if candidate.get("access_status") != "eligible":
+            if not candidate.get("acquisition_attempted"):
                 continue
             source = source_rows.get(str(candidate.get("source_id")))
             if source is None:
                 continue
-            acquired_item = next(
-                (item for item in acquired if str(item.get("source_id")) == str(candidate.get("source_id"))),
-                None,
+            acquisition_result = candidate.get("acquisition_result") or {}
+            succeeded = (
+                acquisition_result.get("status") == "completed"
+                and bool(acquisition_result.get("storage_uri"))
             )
             db.add(AcquisitionJob(
                 source_id=source.id,
                 request_id=request.id,
                 method="api",
-                status="completed" if acquired_item else "failed",
-                download_location=(acquired_item or {}).get("storage_uri"),
-                error_message=None if acquired_item else "Eligible source download failed.",
+                status="completed" if succeeded else "failed",
+                download_location=acquisition_result.get("storage_uri"),
+                error_message=None if succeeded else (
+                    acquisition_result.get("error") or "Eligible source download failed."
+                ),
                 completed_at=_now(),
             ))
-        stage.message = f"Acquired {len(acquired_ids)} of {sum(1 for item in candidates if item.get('access_status') == 'eligible')} license-eligible candidate(s)."
+            if succeeded:
+                metadata = dict(source.source_metadata or {})
+                metadata.update({
+                    "storage_uri": acquisition_result.get("storage_uri"),
+                    "checksum": acquisition_result.get("checksum"),
+                    "file_size_bytes": acquisition_result.get("file_size_bytes"),
+                    "download_status": "completed",
+                    "record_limit": acquisition_result.get("record_limit"),
+                    "record_count": acquisition_result.get("record_count"),
+                })
+                source.source_metadata = metadata
+            else:
+                metadata = dict(source.source_metadata or {})
+                metadata["download_status"] = "failed"
+                metadata["last_acquisition_error"] = acquisition_result.get("error")
+                source.source_metadata = metadata
+        acquired_records = sum(int(item.get("record_count") or 0) for item in acquired)
+        stage.message = (
+            f"Acquired {acquired_records} real record(s) across {len(acquired_ids)} "
+            f"source(s); requested acquisition cap: {real_record_limit}."
+        )
 
     # 4. Run the actual data-engineering loaders, domain processors, deduplication and quality checks.
     with tracked_stage(db, request.id, "data_processing") as stage:

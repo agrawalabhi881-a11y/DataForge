@@ -1,3 +1,4 @@
+import inspect
 import logging
 import time
 from pathlib import Path
@@ -9,6 +10,7 @@ from data_acquisition.ingestion.file_validator import FileValidator
 from data_acquisition.ingestion.raw_storage import RawStorageManager
 from data_acquisition.metadata.provenance import ProvenanceTracker
 from data_acquisition.metadata.source_registry import SourceRegistry
+from data_acquisition.ingestion.streaming_download import count_records
 
 logger = logging.getLogger(__name__)
 
@@ -89,9 +91,16 @@ class AcquisitionService:
         filename: Optional[str] = None,
         expected_sha256: Optional[str] = None,
         extract_archives: bool = False,
+        record_limit: Optional[int] = None,
     ) -> Dict[str, Any]:
-        """Acquire a registered source by source ID, dataset ID, or direct file URL."""
+        """Acquire a source, optionally stopping after a bounded number of records."""
         safe_filename = self._safe_filename(filename)
+        if record_limit is not None and (
+            isinstance(record_limit, bool) or int(record_limit) < 1
+        ):
+            raise ValueError("record_limit must be a positive integer.")
+        if record_limit is not None:
+            record_limit = int(record_limit)
         source_record = self._find_source(dataset_id)
         source_id = source_record["source_id"] if source_record else self.registry.register_source(
             {
@@ -127,6 +136,8 @@ class AcquisitionService:
             "checksum": None,
             "provenance_uri": None,
             "file_size_bytes": None,
+            "record_count": None,
+            "record_limit": record_limit,
             "error": None,
         }
         self._jobs[job_id] = job_info
@@ -147,23 +158,55 @@ class AcquisitionService:
                     or (source_record or {}).get("dataset_id")
                     or dataset_id
                 )
-                downloaded_file = (
-                    download_fn(target_ref, filename=safe_filename)
-                    if safe_filename else download_fn(target_ref)
-                )
+                download_kwargs = {}
+                if safe_filename:
+                    download_kwargs["filename"] = safe_filename
+                if record_limit is not None:
+                    parameters = inspect.signature(download_fn).parameters
+                    supports_limit = (
+                        "max_records" in parameters
+                        or any(
+                            parameter.kind == inspect.Parameter.VAR_KEYWORD
+                            for parameter in parameters.values()
+                        )
+                    )
+                    if not supports_limit:
+                        raise RuntimeError(
+                            f"Connector '{resolved_platform}' does not support bounded acquisition; "
+                            "refusing to download the complete resource."
+                        )
+                    download_kwargs["max_records"] = record_limit
+                downloaded_file = download_fn(target_ref, **download_kwargs)
                 if not downloaded_file:
                     raise RuntimeError(f"Connector download returned no file for '{target_ref}'.")
                 source_path = Path(downloaded_file)
                 if not source_path.exists() or not source_path.is_file():
                     raise FileNotFoundError("Connector returned a path that is not an existing file.")
-                raw_stored = self.raw_storage.store_raw_file(
-                    source_file=source_path,
-                    domain=resolved_domain,
-                    source_id=source_id,
-                    target_filename=safe_filename,
+
+                checksum = self.download_manager.compute_sha256(source_path)
+                source_name = Path(source_path.name)
+                raw_filename = (
+                    f"{source_name.stem}_n{record_limit}_{checksum[:12]}{source_name.suffix}"
+                    if record_limit is not None
+                    else f"{source_name.stem}_{checksum[:12]}{source_name.suffix}"
                 )
-                stored_path = Path(raw_stored)
-                checksum = self.download_manager.compute_sha256(stored_path)
+                raw_dir = self.raw_storage.get_source_dir(resolved_domain, source_id)
+                raw_destination = raw_dir / raw_filename
+                if raw_destination.exists():
+                    if self.download_manager.compute_sha256(raw_destination) != checksum:
+                        raise FileExistsError(
+                            f"Existing raw artifact checksum mismatch at '{raw_destination}'."
+                        )
+                    stored_path = raw_destination
+                else:
+                    raw_stored = self.raw_storage.store_raw_file(
+                        source_file=source_path,
+                        domain=resolved_domain,
+                        source_id=source_id,
+                        target_filename=raw_filename,
+                    )
+                    stored_path = Path(raw_stored)
+
             elif resolved_url and resolved_url.startswith(("http://", "https://")):
                 result = self.download_manager.download_file(
                     url=resolved_url,
@@ -172,6 +215,7 @@ class AcquisitionService:
                     filename=safe_filename,
                     expected_sha256=expected_sha256,
                     extract_archives=extract_archives,
+                    max_records=record_limit,
                 )
                 if result.get("status") != "completed" or not result.get("storage_uri"):
                     raise RuntimeError(result.get("error") or "Download did not complete.")
@@ -192,6 +236,7 @@ class AcquisitionService:
                 raise ValueError(f"Downloaded file failed validation: '{stored_path}'.")
 
             file_size = stored_path.stat().st_size
+            record_count = count_records(stored_path)
             provenance_uri = None
             try:
                 provenance_uri = self.provenance.record_provenance(
@@ -203,6 +248,12 @@ class AcquisitionService:
                         "source_url": (source_record or {}).get("source_url") or resolved_url,
                         "license": (source_record or {}).get("license"),
                         "sha256": checksum,
+                        "requested_record_limit": record_limit,
+                        "records_acquired": record_count,
+                        "acquisition_mode": (
+                            "record_limited_stream" if record_limit is not None
+                            else "complete_resource"
+                        ),
                     },
                 )
             except Exception:
@@ -217,6 +268,8 @@ class AcquisitionService:
             self.registry.update_source(source_id, {
                 "file_size_bytes": file_size,
                 "provenance_uri": provenance_uri,
+                "record_limit": record_limit,
+                "record_count": record_count,
             })
             job_info.update({
                 "status": "completed",
@@ -224,6 +277,8 @@ class AcquisitionService:
                 "checksum": checksum,
                 "provenance_uri": provenance_uri,
                 "file_size_bytes": file_size,
+                "record_count": record_count,
+                "record_limit": record_limit,
                 "error": None,
             })
             return dict(job_info)

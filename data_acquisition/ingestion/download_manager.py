@@ -5,7 +5,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, Optional
 from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+from data_acquisition.ingestion.streaming_download import count_records, download_resource
 
 from data_acquisition.ingestion.archive_extractor import ArchiveExtractor
 from data_acquisition.ingestion.file_validator import FileValidator
@@ -70,6 +70,7 @@ class DownloadManager:
         expected_sha256: Optional[str] = None,
         extract_archives: bool = False,
         overwrite: bool = False,
+        max_records: Optional[int] = None,
     ) -> Dict[str, Any]:
         """
         Downloads a file from `url` into staging, verifies optional SHA-256 checksum,
@@ -91,6 +92,8 @@ class DownloadManager:
             "storage_uri": None,
             "checksum": None,
             "file_size_bytes": None,
+            "record_count": None,
+            "record_limit": max_records,
             "extracted_to": None,
             "error": None,
         }
@@ -106,19 +109,21 @@ class DownloadManager:
                 if staged_path.exists():
                     staged_path.unlink(missing_ok=True)
 
-                req = Request(
+                if expected_sha256 and max_records is not None:
+                    raise ValueError(
+                        "A full-resource checksum cannot validate a record-limited download."
+                    )
+                download_resource(
                     url,
+                    staged_path,
                     headers={
                         "User-Agent": "DataForge-DownloadManager/1.0",
                         "Accept": "*/*",
                     },
+                    max_records=max_records,
+                    timeout=60,
+                    chunk_size=self.chunk_size,
                 )
-                with urlopen(req, timeout=60) as resp, open(staged_path, "wb") as out_f:
-                    while True:
-                        chunk = resp.read(self.chunk_size)
-                        if not chunk:
-                            break
-                        out_f.write(chunk)
 
                 if not staged_path.exists() or staged_path.stat().st_size == 0:
                     raise IOError("Downloaded file is empty or missing.")
@@ -129,13 +134,25 @@ class DownloadManager:
                         f"Checksum mismatch for '{url}': expected {expected_sha256}, got {actual_sha256}."
                     )
 
-                raw_path = self.raw_storage.store_raw_file(
-                    source_file=staged_path,
-                    domain=domain,
-                    source_id=source_id,
-                    target_filename=safe_name,
-                    overwrite=overwrite,
-                )
+                raw_dir = self.raw_storage.get_source_dir(domain=domain, source_id=source_id)
+                safe_path = Path(safe_name)
+                raw_filename = f"{safe_path.stem}_{actual_sha256[:12]}{safe_path.suffix}"
+                raw_destination = raw_dir / raw_filename
+                if raw_destination.exists():
+                    existing_sha256 = self.compute_sha256(raw_destination)
+                    if existing_sha256 != actual_sha256:
+                        raise FileExistsError(
+                            f"Existing raw artifact checksum mismatch at '{raw_destination}'."
+                        )
+                    raw_path = raw_destination
+                else:
+                    raw_path = self.raw_storage.store_raw_file(
+                        source_file=staged_path,
+                        domain=domain,
+                        source_id=source_id,
+                        target_filename=raw_filename,
+                        overwrite=False,
+                    )
 
                 extracted_dir_str: Optional[str] = None
                 if extract_archives and staged_path.suffix.lower() in {".zip", ".tar", ".gz", ".tgz"}:
@@ -151,6 +168,7 @@ class DownloadManager:
                 job_state["storage_uri"] = str(raw_path)
                 job_state["checksum"] = actual_sha256
                 job_state["file_size_bytes"] = raw_path.stat().st_size
+                job_state["record_count"] = count_records(raw_path)
                 job_state["extracted_to"] = extracted_dir_str
                 job_state["error"] = None
                 return dict(job_state)

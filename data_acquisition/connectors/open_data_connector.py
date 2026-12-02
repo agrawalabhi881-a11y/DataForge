@@ -8,6 +8,7 @@ from urllib.parse import quote, urljoin
 from urllib.request import Request, urlopen
 
 from data_acquisition.connectors.base_connector import BaseConnector
+from data_acquisition.ingestion.streaming_download import download_resource
 
 logger = logging.getLogger(__name__)
 
@@ -149,7 +150,7 @@ class OpenDataConnector(BaseConnector):
             "resources": resources_out,
         }
 
-    def download(self, dataset_id: str, filename: Optional[str] = None) -> Optional[str]:
+    def download(self, dataset_id: str, filename: Optional[str] = None, max_records: Optional[int] = None) -> Optional[str]:
         """
         Downloads a resource file for `dataset_id`.
         If `dataset_id` starts with http:// or https://, downloads that direct URL;
@@ -196,23 +197,27 @@ class OpenDataConnector(BaseConnector):
         clean_name = re.sub(r"[^A-Za-z0-9_.-]+", "_", raw_name)
         output_file = target_dir / clean_name
 
-        self.logger.info(f"Downloading open data resource from '{resolved_url}' to '{output_file}'...")
-        request = Request(resolved_url, headers=self._build_headers("*/*"))
-
+        self.logger.info(
+            "Downloading open data resource from '%s' (record limit: %s)",
+            resolved_url,
+            max_records,
+        )
         try:
-            with urlopen(request, timeout=60) as response, open(output_file, "wb") as out_f:
-                while True:
-                    chunk = response.read(8192)
-                    if not chunk:
-                        break
-                    out_f.write(chunk)
-
-            self.logger.info(f"Successfully downloaded open data resource to: {output_file}")
+            download_resource(
+                resolved_url,
+                output_file,
+                headers=self._build_headers("*/*"),
+                max_records=max_records,
+                timeout=60,
+                chunk_size=8192,
+            )
             return str(output_file)
+        except ValueError:
+            output_file.unlink(missing_ok=True)
+            raise
         except Exception as exc:
             self.logger.error(f"Failed to download open data resource '{resolved_url}': {exc}")
-            if output_file.exists():
-                output_file.unlink(missing_ok=True)
+            output_file.unlink(missing_ok=True)
             return None
 
     def download_dataset(self, dataset_ref: str, filename: Optional[str] = None) -> Optional[str]:

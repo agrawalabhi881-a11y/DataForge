@@ -9,6 +9,7 @@ from urllib.parse import urlencode, urljoin
 from urllib.request import Request, urlopen
 
 from data_acquisition.connectors.base_connector import BaseConnector
+from data_acquisition.ingestion.streaming_download import download_resource
 
 logger = logging.getLogger(__name__)
 
@@ -201,6 +202,7 @@ class UCIConnector(BaseConnector):
         self,
         dataset_id: str,
         filename: Optional[str] = None,
+        max_records: Optional[int] = None,
     ) -> Optional[str]:
         """Download a dataset by UCI ID or direct HTTP(S) URL."""
         reference = str(dataset_id).strip()
@@ -226,28 +228,27 @@ class UCIConnector(BaseConnector):
         clean_name = re.sub(r"[^A-Za-z0-9_.-]+", "_", raw_name)
         output_file = target_dir / clean_name
 
-        request = Request(
-            download_url,
-            headers=self._build_headers("*/*"),
-        )
-
         try:
-            self.logger.info("Downloading UCI dataset %s", reference)
-
-            with urlopen(request, timeout=120) as response:
-                with open(output_file, "wb") as output:
-                    while True:
-                        chunk = response.read(1024 * 1024)
-                        if not chunk:
-                            break
-                        output.write(chunk)
-
-            if output_file.stat().st_size == 0:
+            self.logger.info(
+                "Downloading UCI dataset %s (record limit: %s)",
+                reference,
+                max_records,
+            )
+            download_resource(
+                download_url,
+                output_file,
+                headers=self._build_headers("*/*"),
+                max_records=max_records,
+                timeout=120,
+            )
+            if not output_file.exists() or output_file.stat().st_size == 0:
                 raise ValueError("Downloaded UCI file is empty.")
-
             self.logger.info("UCI download completed: %s", output_file)
             return str(output_file)
 
+        except ValueError:
+            output_file.unlink(missing_ok=True)
+            raise
         except Exception:
             self.logger.exception("UCI download failed for %s", reference)
             output_file.unlink(missing_ok=True)
