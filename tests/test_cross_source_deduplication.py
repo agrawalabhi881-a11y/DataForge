@@ -20,7 +20,7 @@ def test_deduplicates_identical_records_across_different_sources():
     assert result.report["duplicate_records"] == 1
     assert result.report["removed_record_count"] == 1
     assert result.report["provenance_columns_excluded"] == [
-        "_dataforge_source_id", "_dataforge_source_platform"
+        "_dataforge_source_platform", "_dataforge_source_id"
     ]
     assert result.dataframe.iloc[0]["_dataforge_source_id"] == "source-a"
     pd.testing.assert_frame_equal(frame, original)
