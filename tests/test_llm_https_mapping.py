@@ -1,5 +1,11 @@
-from app.services import module_integrations  # noqa: F401 - adds llm/ to the import path
-from llm_schema.mapping.mapper import (
+import sys
+from pathlib import Path
+
+# The LLM package uses llm_schema as its top-level import package.
+LLM_ROOT = Path(__file__).resolve().parents[1] / "llm"
+sys.path.insert(0, str(LLM_ROOT))
+
+from llm_schema.mapping.mapper import (  # noqa: E402
     ColumnProfile,
     DatasetProfile,
     deterministic_mapping,
