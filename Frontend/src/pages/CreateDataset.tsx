@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { Check, Database, WandSparkles } from 'lucide-react'
 import PageHeader from '../components/common/PageHeader'
 import { getProjects, type Project } from '../services/projectService'
-import { createDatasetRequest, runDatasetRequest, type DatasetRequest, type Domain } from '../services/dataService'
+import { createDatasetRequest, runDatasetRequest, type DatasetRequest, type Domain, type GenerationStrategy } from '../services/dataService'
 
 const domains: {label:string;value:Domain}[] = [
   {label:'Phishing URLs',value:'phishing'},
@@ -17,7 +17,7 @@ export default function CreateDataset() {
   const [count,setCount] = useState(50000)
   const [requirements,setRequirements] = useState('')
   const [features,setFeatures] = useState('')
-  const [labels,setLabels] = useState('')
+  const [strategy,setStrategy] = useState<'adaptive'|GenerationStrategy>('adaptive')
   const [format,setFormat] = useState<'csv'|'json'|'jsonl'|'parquet'|'xlsx'>('csv')
   const [created,setCreated] = useState<DatasetRequest|null>(null)
   const [loading,setLoading] = useState(true)
@@ -31,8 +31,7 @@ export default function CreateDataset() {
       setSaving(true);setError('')
       const request=await createDatasetRequest({
         project_id:Number(projectId),requirements:requirements.trim(),domain,record_count:count,
-        required_features:features.split(',').map(x=>x.trim()).filter(Boolean),
-        required_labels:labels.split(',').map(x=>x.trim()).filter(Boolean),output_format:format,
+        ...(strategy === 'adaptive' ? {} : {strategy}),output_format:format,
       })
       setCreated(request)
     } catch { setError('Could not create the dataset request. Check the project and required fields.') }
@@ -54,12 +53,11 @@ export default function CreateDataset() {
         <div><label className="mb-2 block text-sm font-medium">Domain</label><div className="grid gap-2 sm:grid-cols-2">{domains.map(item=><button type="button" key={item.value} onClick={()=>setDomain(item.value)} className={`rounded border p-3 text-left text-sm ${domain===item.value?'border-emerald bg-emerald/5':'border-line bg-canvas'}`}>{item.label}</button>)}</div></div>
         <div><label className="mb-2 block text-sm font-medium">Required records</label><input type="number" min="1" max="5000000" required value={count} onChange={e=>setCount(Number(e.target.value))} className="h-10 w-full rounded border border-line bg-canvas px-3 font-mono text-sm"/></div>
         <div><label className="mb-2 block text-sm font-medium">Natural-language requirements</label><textarea required minLength={3} maxLength={5000} rows={5} value={requirements} onChange={e=>setRequirements(e.target.value)} placeholder="Describe required labels, features, class balance, quality constraints, and exclusions…" className="w-full resize-none rounded border border-line bg-canvas p-3 text-sm"/></div>
-        <div><label className="mb-2 block text-sm font-medium">Required features (comma-separated)</label><input value={features} onChange={e=>setFeatures(e.target.value)} className="h-10 w-full rounded border border-line bg-canvas px-3 text-sm"/></div>
-        <div><label className="mb-2 block text-sm font-medium">Required labels (comma-separated)</label><input value={labels} onChange={e=>setLabels(e.target.value)} className="h-10 w-full rounded border border-line bg-canvas px-3 text-sm"/></div>
+        <div><label className="mb-2 block text-sm font-medium">Generation strategy</label><div className="grid gap-2 sm:grid-cols-2">{([{value:'adaptive',label:'Adaptive',description:'Let DataForge decide from real-data coverage and quality.'},{value:'real_only',label:'Real Data Only',description:'Use acquired real records; do not generate synthetic records.'},{value:'synthetic_only',label:'Synthetic Only',description:'Generate the dataset with the configured LLM provider.'},{value:'real_plus_synthetic',label:'Mixed Data',description:'Combine real and synthetic records to meet the target.'}] as const).map(item=><button type="button" key={item.value} onClick={()=>setStrategy(item.value)} aria-pressed={strategy===item.value} className={`rounded border p-3 text-left ${strategy===item.value?'border-emerald bg-emerald/5':'border-line bg-canvas'}`}><span className="block text-sm font-medium">{item.label}{item.value==='adaptive'?' · Recommended':''}</span><span className="mt-1 block text-xs text-muted">{item.description}</span></button>)}</div><p className="mt-2 text-xs text-muted">Features and labels are inferred from your natural-language requirements by the requirement parser.</p></div>
         <div><label className="mb-2 block text-sm font-medium">Output format</label><select value={format} onChange={e=>setFormat(e.target.value as typeof format)} className="h-10 w-full rounded border border-line bg-canvas px-3 text-sm">{['csv','json','jsonl','parquet','xlsx'].map(x=><option key={x} value={x}>{x.toUpperCase()}</option>)}</select></div>
         <button disabled={saving||loading||!projectId} className="flex h-10 items-center gap-2 rounded bg-ink px-4 text-sm font-medium text-white disabled:opacity-50"><WandSparkles className="size-4"/>{saving?'Submitting...':'Create dataset request'}</button>
       </section>
-      <aside className="space-y-4"><div className="rounded-md border border-line bg-surface p-5"><h2 className="font-medium">Adaptive strategy</h2><p className="mt-3 text-sm text-muted">The backend strategy selector determines whether the request uses real data, synthetic data, or a combination based on its assessment. The frontend does not override that decision.</p></div><div className="rounded-md border border-line bg-surface p-5"><Database className="size-5 text-muted"/><p className="mt-3 text-sm text-muted">A request is stored in PostgreSQL. You can start its pipeline after creation and monitor its recorded stages.</p></div></aside>
+      <aside className="space-y-4"><div className="rounded-md border border-line bg-surface p-5"><h2 className="font-medium">Requirement understanding</h2><p className="mt-3 text-sm text-muted">Describe the dataset in plain language. DataForge's LLM requirement parser extracts the relevant features and labels automatically.</p><p className="mt-3 text-xs text-muted">Selected strategy: {strategy==='adaptive'?'Adaptive':strategy==='real_only'?'Real Data Only':strategy==='synthetic_only'?'Synthetic Only':'Mixed Data'}</p></div><div className="rounded-md border border-line bg-surface p-5"><Database className="size-5 text-muted"/><p className="mt-3 text-sm text-muted">A request is stored in PostgreSQL. You can start its pipeline after creation and monitor its recorded stages.</p></div></aside>
     </form>
   </>
 }
