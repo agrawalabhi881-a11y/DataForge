@@ -3,11 +3,12 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
-from app.core.constants import DOMAINS, FILE_FORMATS, REQUEST_STATUSES
+from app.core.constants import DOMAINS, FILE_FORMATS, REQUEST_STATUSES, STRATEGIES
 
 Domain = Literal[*DOMAINS]
 OutputFormat = Literal[*FILE_FORMATS]
 RequestStatus = Literal[*REQUEST_STATUSES]
+Strategy = Literal[*STRATEGIES]
 
 MAX_RECORDS = 5_000_000  # request limit, change here if the team agrees on another value
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
@@ -23,6 +24,8 @@ class RequestCreate(BaseModel):
     required_features: list[Name] = Field(default_factory=list, max_length=100)
     required_labels: list[Name] = Field(default_factory=list, max_length=50)
     output_format: OutputFormat = "csv"
+    # None means Adaptive; explicit values are enforced by the strategy selector.
+    strategy: Strategy | None = None
 
     @field_validator("required_features", "required_labels")
     @classmethod

@@ -155,6 +155,13 @@ def _execute(db: Session, request: DatasetRequest) -> None:
     with tracked_stage(db, request.id, "requirement_parsing") as stage:
         parsing = module_integrations.parse_request_requirements(request)
         warnings.extend(parsing.get("warnings", []))
+        # The Create Dataset form no longer asks users to enumerate these.
+        # Use the LLM parser output as the canonical inferred requirements,
+        # while preserving explicit API-supplied values when present.
+        request.required_features = request.required_features or parsing.get("inferred_features", [])
+        request.required_labels = request.required_labels or parsing.get("inferred_labels", [])
+        db.add(request)
+        db.flush()
         stage.message = (
             f"LLM parsing {parsing.get('status')}: "
             f"{len(parsing.get('inferred_features', []))} feature(s), "
@@ -181,7 +188,18 @@ def _execute(db: Session, request: DatasetRequest) -> None:
 
     # 3. Bound external acquisition to the real-data share needed by the request.
     # For an explicit mixed request, reserve the configured synthetic share up front.
-    requested_preference = parsing.get("data_preference") or "real_preferred"
+    explicit_preferences = {
+        "real_only": "real_only",
+        "synthetic_only": "synthetic_only",
+        "real_plus_synthetic": "both",
+    }
+    # A form selection is authoritative; Adaptive leaves request.strategy unset
+    # and continues to use the LLM-inferred preference / adaptive default.
+    requested_preference = (
+        explicit_preferences.get(request.strategy)
+        or parsing.get("data_preference")
+        or "real_preferred"
+    )
     if requested_preference == "synthetic_only":
         real_record_limit = 0
     elif requested_preference == "both":
@@ -291,16 +309,26 @@ def _execute(db: Session, request: DatasetRequest) -> None:
                 record_count=request.record_count,
                 required_features=request.required_features,
                 required_labels=request.required_labels,
-                data_preference=parsing.get("data_preference") or "real_preferred",
+                data_preference=requested_preference,
                 allow_synthetic_fallback=(
-                    parsing.get("allow_synthetic_fallback")
-                    if parsing.get("allow_synthetic_fallback") is not None
-                    else True
+                    True
+                    if request.strategy == "real_plus_synthetic"
+                    else (
+                        parsing.get("allow_synthetic_fallback")
+                        if parsing.get("allow_synthetic_fallback") is not None
+                        else True
+                    )
                 ),
             ),
             assessment,
             eligible_sources,
         )
+        if request.strategy == "real_plus_synthetic" and decision.strategy != "real_plus_synthetic":
+            raise ValueError(
+                "Mixed Data was selected, but DataForge could not find eligible real data "
+                "that meets the quality requirements. Check source availability and quality, "
+                "or choose Adaptive or Synthetic Only."
+            )
         request.strategy = decision.strategy
         warnings.extend(decision.warnings)
         stage.message = f"{decision.strategy}: " + "; ".join(decision.reasons)[:350]
