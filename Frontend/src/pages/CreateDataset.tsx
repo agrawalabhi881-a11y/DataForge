@@ -3,6 +3,7 @@ import { Check, Database, WandSparkles } from 'lucide-react'
 import PageHeader from '../components/common/PageHeader'
 import { getProjects, type Project } from '../services/projectService'
 import { createDatasetRequest, runDatasetRequest, type DatasetRequest, type Domain, type GenerationStrategy } from '../services/dataService'
+import { getWorkspacePreferences } from '../utils/preferences'
 
 const domains: {label:string;value:Domain}[] = [
   {label:'Phishing URLs',value:'phishing'},
@@ -16,8 +17,8 @@ export default function CreateDataset() {
   const [domain,setDomain] = useState<Domain>('phishing')
   const [count,setCount] = useState(50000)
   const [requirements,setRequirements] = useState('')
-  const [strategy,setStrategy] = useState<'adaptive'|GenerationStrategy>('adaptive')
-  const [format,setFormat] = useState<'csv'|'json'|'jsonl'|'parquet'|'xlsx'>('csv')
+  const [strategy,setStrategy] = useState<'adaptive'|GenerationStrategy>(()=>getWorkspacePreferences().defaultStrategy)
+  const [format,setFormat] = useState<'csv'|'json'|'jsonl'|'parquet'|'xlsx'>(()=>getWorkspacePreferences().defaultFormat)
   const [created,setCreated] = useState<DatasetRequest|null>(null)
   const [loading,setLoading] = useState(true)
   const [saving,setSaving] = useState(false)
@@ -38,6 +39,7 @@ export default function CreateDataset() {
   }
   async function run() {
     if(!created)return
+    if(getWorkspacePreferences().confirmBeforeRun && !window.confirm('Start the dataset pipeline now? This will begin processing the request.')) return
     try {setSaving(true);setError('');const result=await runDatasetRequest(created.id);setCreated(result)}
     catch {setError('The request could not be run. It may no longer be pending.')}
     finally {setSaving(false)}
