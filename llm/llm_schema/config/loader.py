@@ -38,6 +38,7 @@ def load_provider_settings(
     }
 
     providers = {}
+    default_models = {LLMProvider.GEMINI: "gemini-2.5-flash"}
 
     for provider, (key_name, model_name) in provider_env.items():
         api_key = os.getenv(key_name)
@@ -45,7 +46,7 @@ def load_provider_settings(
 
         providers[provider] = ProviderCredentials(
             api_key=api_key or None,
-            model=model or None,
+            model=model or default_models.get(provider),
         )
 
     order_value = os.getenv(
