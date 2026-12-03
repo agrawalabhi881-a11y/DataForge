@@ -85,3 +85,8 @@ def test_llm_phishing_url_must_use_reserved_hostnames_or_documentation_ips():
 
     with pytest.raises(ValueError, match="non-documentation IP"):
         _validate_synthetic_phishing_url("https://8.8.8.8/login")
+
+
+def test_llm_phishing_url_rejects_public_ip_embedded_in_reserved_domain():
+    with pytest.raises(ValueError, match="embedded a non-documentation IP"):
+        _validate_synthetic_phishing_url("https://8.8.8.8.example.test/login")
