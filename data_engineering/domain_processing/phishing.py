@@ -50,7 +50,7 @@ def process_phishing(dataframe: pd.DataFrame, url_column: str = "url", label_col
                 ipaddress.ip_address(host)
                 uses_ip = True
             except ValueError:
-                for candidate in re.findall(r"(?:\\d{1,3}\\.){3}\\d{1,3}", host):
+                for candidate in re.findall(r"(?:\d{1,3}\.){3}\d{1,3}", host):
                     try:
                         ipaddress.ip_address(candidate)
                         uses_ip = True
