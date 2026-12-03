@@ -29,3 +29,13 @@ Provider order is controlled by `LLM_PROVIDER_ORDER` (default: `gemini,groq,open
 LLM output is requested in batches of at most 10 records and must satisfy the exact requested count, exact requested label, and required feature keys. Invalid batches are rejected. Each generated row is marked synthetic and carries its generation method/provider/model metadata.
 
 Phishing URL examples are restricted to reserved example domains, `.test` hosts, and RFC 5737 documentation IP ranges. URL-derived fields such as `https_status`, `ip_address_usage`, `domain`, and `url_length` are computed from the URL rather than trusted from the model.
+
+## Release verification
+
+Run the deterministic contract and feature tests:
+
+```bash
+pytest -q tests/test_llm_synthetic_generation_contract.py tests/test_phishing_feature_extraction.py tests/test_synthetic_generation.py tests/test_llm_provider_defaults.py
+```
+
+Before declaring a production release, run a real dataset request with `DATAFORGE_SYNTHETIC_GENERATION_METHOD=llm` and configured provider credentials. Verify the generation job records `llm_based`, the final record count matches the request, every required feature is populated, provenance counts reconcile, final validation passes, and the export can be downloaded. Do not treat unit/contract tests as a substitute for this live provider-backed check.
