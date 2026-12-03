@@ -15,6 +15,8 @@ import DatasetDetails from '../pages/DatasetDetails'
 import Quality from '../pages/Quality'
 import Exports from '../pages/Exports'
 import Settings from '../pages/Settings'
+import DataDictionary from '../pages/DataDictionary'
+import About from '../pages/About'
 
 export default function AppRoutes() {
   const { isLoading } = useAuth()
@@ -36,6 +38,8 @@ export default function AppRoutes() {
         <Route path="/datasets/:datasetId" element={<DatasetDetails />} />
         <Route path="/quality" element={<Quality />} />
         <Route path="/exports" element={<Exports />} />
+        <Route path="/data-dictionary" element={<DataDictionary />} />
+        <Route path="/about" element={<About />} />
         <Route path="/settings" element={<Settings />} />
       </Route>
     </Route>
