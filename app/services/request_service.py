@@ -17,6 +17,7 @@ def create_request(db: Session, data: RequestCreate) -> DatasetRequest:
         required_features=data.required_features,
         required_labels=data.required_labels,
         output_format=data.output_format,
+        strategy=data.strategy,
     )
     db.add(request)
     db.commit()

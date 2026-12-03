@@ -3,6 +3,7 @@ import { api } from '../api/client'
 export type Domain = 'phishing' | 'attack_logs' | 'vulnerable_code' | 'user_behavior'
 export type RequestStatus = 'pending' | 'processing' | 'completed' | 'failed' | 'cancelled'
 export type SourceType = 'real' | 'synthetic' | 'mixed'
+export type GenerationStrategy = 'real_only' | 'synthetic_only' | 'real_plus_synthetic'
 
 export interface DatasetRequest {
   id: number
@@ -71,9 +72,8 @@ export interface CreateRequest {
   requirements: string
   domain: Domain
   record_count: number
-  required_features: string[]
-  required_labels: string[]
   output_format: DatasetRequest['output_format']
+  strategy?: GenerationStrategy
 }
 
 export const listDatasets = async (projectId?: number) =>
