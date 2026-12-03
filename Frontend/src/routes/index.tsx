@@ -18,6 +18,7 @@ import Exports from '../pages/Exports'
 import Settings from '../pages/Settings'
 import DataDictionary from '../pages/DataDictionary'
 import About from '../pages/About'
+import Feedback from '../pages/Feedback'
 
 export default function AppRoutes() {
   const { isLoading } = useAuth()
@@ -42,6 +43,7 @@ export default function AppRoutes() {
         <Route path="/exports" element={<Exports />} />
         <Route path="/data-dictionary" element={<DataDictionary />} />
         <Route path="/about" element={<About />} />
+        <Route path="/feedback" element={<Feedback />} />
         <Route path="/settings" element={<Settings />} />
       </Route>
     </Route>
