@@ -17,7 +17,13 @@ class NoLLMProvidersConfigured(RuntimeError):
     """Raised when no configured provider can be used for generation."""
 
 
-def _parse_records(content: str, expected_count: int, expected_label: str) -> list[dict[str, Any]]:
+def _parse_records(
+    content: str,
+    expected_count: int,
+    expected_label: str,
+    required_features: list[str] | None = None,
+    domain: str | None = None,
+) -> list[dict[str, Any]]:
     cleaned = content.strip()
     cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", cleaned, flags=re.IGNORECASE).strip()
     try:
@@ -41,6 +47,20 @@ def _parse_records(content: str, expected_count: int, expected_label: str) -> li
         features = record.get("features")
         if not isinstance(features, dict):
             raise SyntheticGenerationResponseError(f"Record {index} must contain a features object.")
+        missing = [
+            name for name in (required_features or [])
+            if name not in features or features[name] is None
+        ]
+        if domain in {"phishing", "phishing_urls"}:
+            derivable = {"domain", "url_length", "https", "has_https", "has_ip",
+                         "https_status", "ip_address_usage", "dot_count"}
+            missing = [name for name in missing if name not in derivable]
+            if any(name in (required_features or []) for name in derivable) and not features.get("url"):
+                missing.append("url (required to derive URL features)")
+        if missing:
+            raise SyntheticGenerationResponseError(
+                f"Record {index} is missing required feature(s): {', '.join(missing)}."
+            )
     return records
 
 
@@ -162,13 +182,17 @@ def generate_llm_records(
             )
 
             def validate_response(content: str) -> None:
-                _parse_records(content, batch_count, label)
+                _parse_records(
+                    content, batch_count, label, required_features, str(request.domain)
+                )
 
             response = client.complete_with_fallback(
                 prompt,
                 response_validator=validate_response,
             )
-            payload_records = _parse_records(response.content, batch_count, label)
+            payload_records = _parse_records(
+                response.content, batch_count, label, required_features, str(request.domain)
+            )
             provider_names.append(response.provider.value)
             model_names.append(response.model)
 
