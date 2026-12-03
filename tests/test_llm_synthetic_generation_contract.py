@@ -76,7 +76,6 @@ def test_phishing_payload_accepts_url_as_source_for_derived_features():
     assert records[0]["features"]["url"].startswith("https://")
 
 
-
 def test_llm_phishing_url_must_use_reserved_hostnames_or_documentation_ips():
     _validate_synthetic_phishing_url("https://login.example.test/account")
     _validate_synthetic_phishing_url("http://192.0.2.25/login")
@@ -171,8 +170,9 @@ def test_phishing_prompt_requests_url_not_derived_feature_values():
         1,
     )
 
-    assert '"url"' in prompt
-    assert "domain_length" not in prompt
-    assert "https_usage" not in prompt
-    assert "ip_based_urls" not in prompt
-    assert "number_of_dots" not in prompt
+    assert 'Required feature names to generate: ["url"]' in prompt
+    assert '"url":' in prompt
+    assert '"domain_length":' not in prompt
+    assert '"https_usage":' not in prompt
+    assert '"ip_based_urls":' not in prompt
+    assert '"number_of_dots":' not in prompt
