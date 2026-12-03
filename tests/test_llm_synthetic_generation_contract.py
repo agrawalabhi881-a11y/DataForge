@@ -1,5 +1,6 @@
 import pytest
 
+from app.services.synthetic_generation import _validate_synthetic_phishing_url
 from app.services.llm_synthetic_generation import (
     SyntheticGenerationResponseError,
     _parse_records,
@@ -72,3 +73,15 @@ def test_phishing_payload_accepts_url_as_source_for_derived_features():
     )
 
     assert records[0]["features"]["url"].startswith("https://")
+
+
+
+def test_llm_phishing_url_must_use_reserved_hostnames_or_documentation_ips():
+    _validate_synthetic_phishing_url("https://login.example.test/account")
+    _validate_synthetic_phishing_url("http://192.0.2.25/login")
+
+    with pytest.raises(ValueError, match="non-reserved hostname"):
+        _validate_synthetic_phishing_url("https://real-bank.example/login")
+
+    with pytest.raises(ValueError, match="non-documentation IP"):
+        _validate_synthetic_phishing_url("https://8.8.8.8/login")
