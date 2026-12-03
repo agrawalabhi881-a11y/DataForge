@@ -1,3 +1,10 @@
+from pathlib import Path
+import sys
+
+LLM_ROOT = Path(__file__).resolve().parents[1] / "llm"
+if str(LLM_ROOT) not in sys.path:
+    sys.path.insert(0, str(LLM_ROOT))
+
 from llm_schema.config.loader import load_provider_settings
 from llm_schema.config.provider import LLMProvider
 
