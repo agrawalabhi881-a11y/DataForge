@@ -257,6 +257,10 @@ def generate_synthetic_records(request, count: int, plan: Any = None):
     import pandas as pd
 
     frame = pd.DataFrame(_rows_from_records(records, request))
+    if request.domain in {"phishing", "phishing_urls"}:
+        for feature in ("https_status", "ip_address_usage"):
+            if feature in frame.columns:
+                frame[feature] = pd.array(frame[feature], dtype="boolean")
     frame["_dataforge_source_type"] = "synthetic"
     frame["_dataforge_generation_method"] = generation_method
     frame["_dataforge_record_id"] = frame["record_id"].astype(str)
