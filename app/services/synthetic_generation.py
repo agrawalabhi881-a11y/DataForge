@@ -263,11 +263,28 @@ def generate_synthetic_records(request, count: int, plan: Any = None):
         supported_labels = tuple(getattr(generator, "SUPPORTED_LABELS", ()))
         aliases = _LABEL_ALIASES.get(request.domain, {})
         if requested_labels:
-            label_counts: dict[str, int] = {}
-            for index in range(rule_count):
-                label = requested_labels[index % len(requested_labels)]
-                label_counts[label] = label_counts.get(label, 0) + 1
+            llm_label_counts = {
+                label: sum(1 for record in records if str(record.label) == label)
+                for label in requested_labels
+            }
+            total_weight = sum(llm_label_counts.values())
+            if total_weight <= 0:
+                raise RuntimeError("Hybrid LLM phase returned no records for the requested labels.")
+            quotas = {
+                label: (rule_count * weight / total_weight)
+                for label, weight in llm_label_counts.items()
+            }
+            label_counts = {label: int(quota) for label, quota in quotas.items()}
+            remainder = rule_count - sum(label_counts.values())
+            for label in sorted(
+                requested_labels,
+                key=lambda item: (quotas[item] - label_counts[item], -requested_labels.index(item)),
+                reverse=True,
+            )[:remainder]:
+                label_counts[label] += 1
             for requested_label, amount in label_counts.items():
+                if amount <= 0:
+                    continue
                 generator_label = aliases.get(requested_label.casefold(), requested_label.casefold())
                 if generator_label not in supported_labels:
                     raise ValueError(
