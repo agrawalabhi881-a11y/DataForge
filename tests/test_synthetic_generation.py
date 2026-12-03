@@ -160,3 +160,36 @@ def test_phishing_rows_recompute_all_url_feature_aliases_from_url():
     assert row["number_of_dots"] == 3
     assert row["dot_count"] == 3
     assert row["url_length"] == len("https://192.0.2.1/login")
+
+def test_auto_mode_rule_based_fallback_keeps_large_phishing_batch_unique(monkeypatch):
+    from app.services import llm_synthetic_generation
+
+    monkeypatch.setenv("DATAFORGE_SYNTHETIC_GENERATION_METHOD", "auto")
+
+    def no_provider_configured(**_kwargs):
+        raise llm_synthetic_generation.NoLLMProvidersConfigured(
+            "No LLM provider is configured for synthetic generation."
+        )
+
+    monkeypatch.setattr(
+        llm_synthetic_generation, "generate_llm_records", no_provider_configured
+    )
+    labels = ["benign", "suspicious", "malicious"]
+    request = SimpleNamespace(
+        id=46,
+        domain="phishing",
+        required_labels=labels,
+        required_features=["url", "domain", "url_length"],
+    )
+    plan = SimpleNamespace(
+        required_labels=labels,
+        class_minimums={"benign": 1500, "suspicious": 1500, "malicious": 1500},
+    )
+
+    result = generate_synthetic_records(request, count=5000, plan=plan)
+    urls = result["dataframe"]["url"]
+
+    assert result["generated_count"] == 5000
+    assert result["generation_method"] == "rule_based"
+    assert urls.nunique() == 5000
+    assert set(result["label_counts"]) == set(labels)
