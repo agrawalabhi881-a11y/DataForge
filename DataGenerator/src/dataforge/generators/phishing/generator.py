@@ -87,7 +87,11 @@ class PhishingGenerator(BaseGenerator):
         protocol = self.rng.choice(["https://", "http://"])
         domain = self.rng.choice(self.BENIGN_DOMAINS)
         path = self.rng.choice(self.BENIGN_PATHS)
-        query = f"?page={self.rng.randint(1, 10)}" if self.rng.random() > 0.6 else ""
+        query = (
+            f"?page={self.rng.randint(1, 10)}&ref={self.rng.randint(1, 2_147_483_647)}"
+            if self.rng.random() > 0.6
+            else f"?ref={self.rng.randint(1, 2_147_483_647)}"
+        )
         url = f"{protocol}{domain}{path}{query}"
         metadata = {
             "url": url,
@@ -104,7 +108,7 @@ class PhishingGenerator(BaseGenerator):
         domain = self.rng.choice(self.SUSPICIOUS_SUBDOMAINS)
         path = self.rng.choice(self.SUSPICIOUS_PATHS)
         port = f":{self.rng.choice([8080, 8443])}" if self.rng.random() > 0.5 else ""
-        session_id = f"sess_{self.rng.randint(10000, 99999)}"
+        session_id = f"sess_{self.rng.randint(1, 2_147_483_647)}"
         url = f"{protocol}{domain}{port}{path}?session={session_id}"
         metadata = {
             "url": url,
@@ -119,7 +123,7 @@ class PhishingGenerator(BaseGenerator):
         """Generate a simulated phishing URL using deceptive patterns on safe domains."""
         protocol = self.rng.choice(["http://", "https://"])
         domain, path, technique = self.rng.choice(self.MALICIOUS_PATTERNS)
-        token = f"tok_{self.rng.randint(100000, 999999)}"
+        token = f"tok_{self.rng.randint(1, 2_147_483_647)}"
         url = f"{protocol}{domain}{path}?redirect=false&auth_token={token}"
         metadata = {
             "url": url,
