@@ -179,6 +179,15 @@ def generate_synthetic_records(request, count: int, plan: Any = None):
     model_names = ""
     generation_method = "rule_based"
 
+    llm_request_count = count
+    if method_preference == "hybrid":
+        if count < 2:
+            raise ValueError("Hybrid generation requires at least 2 records so both generators contribute.")
+        ratio = float(os.getenv("DATAFORGE_SYNTHETIC_HYBRID_LLM_RATIO", "0.7"))
+        if not 0.0 < ratio < 1.0:
+            raise ValueError("DATAFORGE_SYNTHETIC_HYBRID_LLM_RATIO must be greater than 0 and less than 1.")
+        llm_request_count = max(1, min(count - 1, round(count * ratio)))
+
     if method_preference != "rule_based":
         from app.services.llm_synthetic_generation import (
             NoLLMProvidersConfigured,
@@ -189,7 +198,7 @@ def generate_synthetic_records(request, count: int, plan: Any = None):
         try:
             records, provider_names, model_names = generate_llm_records(
                 request=request,
-                count=count,
+                count=llm_request_count,
                 plan=plan,
                 data_type=DataType(domain),
                 generation_method=GenerationMethod.LLM,
@@ -249,15 +258,7 @@ def generate_synthetic_records(request, count: int, plan: Any = None):
             records = engine.generate(domain, count=count)
 
     if method_preference == "hybrid":
-        if count < 2:
-            raise ValueError("Hybrid generation requires at least 2 records so both generators contribute.")
-        ratio = float(os.getenv("DATAFORGE_SYNTHETIC_HYBRID_LLM_RATIO", "0.7"))
-        if not 0.0 < ratio < 1.0:
-            raise ValueError("DATAFORGE_SYNTHETIC_HYBRID_LLM_RATIO must be greater than 0 and less than 1.")
-        llm_count = max(1, min(count - 1, round(count * ratio)))
-        # The LLM phase above generated the full count; keep the configured LLM share
-        # and replace the excess with deterministic rule-based records.
-        records = records[:llm_count]
+        # Keep the actual provider-generated share and fill the remaining count with rules.
         rule_count = count - len(records)
         supported_labels = tuple(getattr(generator, "SUPPORTED_LABELS", ()))
         aliases = _LABEL_ALIASES.get(request.domain, {})
