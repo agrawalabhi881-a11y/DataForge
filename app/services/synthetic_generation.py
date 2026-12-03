@@ -359,11 +359,12 @@ def generate_synthetic_records(request, count: int, plan: Any = None):
             + ", ".join(missing)
         )
 
-    generator_name = (
-        f"LLMSyntheticGenerator[{provider_names}; {model_names}]"
-        if generation_method == "llm"
-        else type(generator).__name__
-    )
+    if generation_method == "llm":
+        generator_name = f"LLMSyntheticGenerator[{provider_names}; {model_names}]"
+    elif generation_method == "hybrid":
+        generator_name = f"HybridSyntheticGenerator[LLM={provider_names}; models={model_names}; rule_based={type(generator).__name__}]"
+    else:
+        generator_name = type(generator).__name__
     return {
         "dataframe": frame,
         "generated_count": len(frame),
