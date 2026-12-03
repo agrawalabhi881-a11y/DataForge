@@ -136,7 +136,7 @@ def profile_dataset(dataset_id: int, db: Session = Depends(get_db), user: User =
         "column_count": int(len(frame.columns)), "duplicate_records": int(frame.duplicated().sum()) if len(frame.columns) else 0,
         "label_distribution": distribution, "columns": _column_profile(frame),
         "validation": _validation(frame, dataset.domain),
-        "preview": frame.head(25).where(pd.notna(frame.head(25)), None).to_dict(orient="records"),
+        "preview": frame.head(25).astype(object).where(pd.notna(frame.head(25)), None).to_dict(orient="records"),
     }
     return profile
 
