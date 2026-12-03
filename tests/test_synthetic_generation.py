@@ -14,7 +14,8 @@ from app.services.synthetic_generation import generate_synthetic_records
         ("user_behavior", ["normal", "suspicious", "malicious"]),
     ],
 )
-def test_synthetic_adapter_generates_exact_count_and_requested_labels(domain, labels):
+def test_synthetic_adapter_generates_exact_count_and_requested_labels(domain, labels, monkeypatch):
+    monkeypatch.setenv("DATAFORGE_SYNTHETIC_GENERATION_METHOD", "rule_based")
     request = SimpleNamespace(
         id=41,
         domain=domain,
@@ -41,7 +42,8 @@ def test_synthetic_adapter_generates_exact_count_and_requested_labels(domain, la
         assert "code_snippet" in result["dataframe"].columns
 
 
-def test_synthetic_adapter_rejects_unsupported_labels():
+def test_synthetic_adapter_rejects_unsupported_labels(monkeypatch):
+    monkeypatch.setenv("DATAFORGE_SYNTHETIC_GENERATION_METHOD", "rule_based")
     request = SimpleNamespace(
         id=42,
         domain="phishing",
@@ -56,7 +58,8 @@ def test_synthetic_adapter_rejects_unsupported_labels():
     with pytest.raises(ValueError, match="Unsupported label"):
         generate_synthetic_records(request, count=1, plan=plan)
 
-def test_phishing_request_label_maps_to_malicious_generation_but_is_preserved():
+def test_phishing_request_label_maps_to_malicious_generation_but_is_preserved(monkeypatch):
+    monkeypatch.setenv("DATAFORGE_SYNTHETIC_GENERATION_METHOD", "rule_based")
     request = SimpleNamespace(
         id=43,
         domain="phishing",
@@ -78,7 +81,8 @@ def test_phishing_request_label_maps_to_malicious_generation_but_is_preserved():
     assert result["dataframe"]["technique"].notna().all()
 
 
-def test_synthetic_adapter_accepts_explicit_domain_label_aliases():
+def test_synthetic_adapter_accepts_explicit_domain_label_aliases(monkeypatch):
+    monkeypatch.setenv("DATAFORGE_SYNTHETIC_GENERATION_METHOD", "rule_based")
     request = SimpleNamespace(
         id=44,
         domain="attack_logs",
@@ -95,3 +99,27 @@ def test_synthetic_adapter_accepts_explicit_domain_label_aliases():
     assert set(result["dataframe"]["label"]) == {"benign", "attack"}
     assert result["label_counts"] == {"benign": 2, "attack": 2}
 
+
+
+
+def test_phishing_adapter_derives_canonical_url_features(monkeypatch):
+    monkeypatch.setenv("DATAFORGE_SYNTHETIC_GENERATION_METHOD", "rule_based")
+    request = SimpleNamespace(
+        id=45,
+        domain="phishing",
+        required_labels=["legitimate", "phishing"],
+        required_features=["url", "domain", "url_length", "https_status", "ip_address_usage"],
+    )
+    plan = SimpleNamespace(
+        required_labels=["legitimate", "phishing"],
+        class_minimums={"legitimate": 1, "phishing": 1},
+    )
+
+    result = generate_synthetic_records(request, count=4, plan=plan)
+    frame = result["dataframe"]
+
+    assert {"https_status", "ip_address_usage", "url_length", "domain"}.issubset(frame.columns)
+    assert frame["https_status"].map(type).eq(bool).all()
+    assert frame["ip_address_usage"].map(type).eq(bool).all()
+    assert frame["url_length"].map(type).eq(int).all()
+    assert result["generated_count"] == 4
