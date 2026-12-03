@@ -136,20 +136,20 @@ def generate_synthetic_records(request, count: int, plan: Any = None):
     generation_method = "rule_based"
 
     if method_preference != "rule_based":
+        from app.services.llm_synthetic_generation import (
+            NoLLMProvidersConfigured,
+            generate_llm_records,
+        )
+        from dataforge.common.schemas import SyntheticRecord
+
         try:
-            from app.services.llm_synthetic_generation import (
-                NoLLMProvidersConfigured,
-                generate_llm_records,
-            )
             records, provider_names, model_names = generate_llm_records(
                 request=request,
                 count=count,
                 plan=plan,
                 data_type=DataType(domain),
                 generation_method=GenerationMethod.LLM,
-                record_model=__import__(
-                    "dataforge.common.schemas", fromlist=["SyntheticRecord"]
-                ).SyntheticRecord,
+                record_model=SyntheticRecord,
                 default_labels=list(getattr(generator, "SUPPORTED_LABELS", ())),
             )
             generation_method = "llm"
