@@ -72,8 +72,6 @@ export interface CreateRequest {
   requirements: string
   domain: Domain
   record_count: number
-  required_features: string[]
-  required_labels: string[]
   output_format: DatasetRequest['output_format']
   strategy?: GenerationStrategy
 }
