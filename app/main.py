@@ -1,7 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.sessions import SessionMiddleware
-from app.api.v1 import analytics, auth, dashboard, datasets, discovery, health, projects, requests, strategy
+from app.api.v1 import analytics, auth, dashboard, datasets, discovery, feedback, health, projects, requests, strategy
 from app.core.config import settings
 
 
@@ -37,3 +37,4 @@ app.include_router(datasets.exports_router, prefix="/api/v1")
 app.include_router(dashboard.router, prefix="/api/v1")
 app.include_router(discovery.router, prefix="/api/v1")
 app.include_router(analytics.router, prefix="/api/v1")
+app.include_router(feedback.router, prefix="/api/v1")

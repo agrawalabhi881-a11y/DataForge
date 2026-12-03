@@ -1,4 +1,3 @@
-
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -30,6 +29,14 @@ class Settings(BaseSettings):
     google_client_secret: str = ""
     google_redirect_uri: str = "http://localhost:5000/api/v1/auth/google/callback"
     post_login_redirect: str = "http://localhost:5000/docs"
+
+    # Optional Gmail SMTP configuration for user feedback delivery.
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password: str = ""
+    smtp_from_email: str = ""
+    feedback_to_email: str = ""
 
     model_config = SettingsConfigDict(
         env_file=ROOT_ENV_FILE,

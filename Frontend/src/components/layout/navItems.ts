@@ -1,4 +1,4 @@
-import { LayoutDashboard, FolderKanban, PlusSquare, Search, Workflow, Table2, ShieldCheck, Download, Settings, BookOpen, Info, BrainCircuit } from 'lucide-react'
+import { LayoutDashboard, FolderKanban, PlusSquare, Search, Workflow, Table2, ShieldCheck, Download, Settings, BookOpen, Info, BrainCircuit, MessageSquare } from 'lucide-react'
 export const navGroups = [
   { label: 'Overview', items: [{ to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard }] },
   { label: 'Workspace', items: [
@@ -10,5 +10,7 @@ export const navGroups = [
     { to: '/exports', label: 'Exports', icon: Download }] },
   { label: 'Reference', items: [
     { to: '/data-dictionary', label: 'Data Dictionary', icon: BookOpen }, { to: '/about', label: 'About', icon: Info }] },
-  { label: 'System', items: [{ to: '/settings', label: 'Settings', icon: Settings }] },
+  { label: 'System', items: [
+    { to: '/feedback', label: 'Feedback', icon: MessageSquare },
+    { to: '/settings', label: 'Settings', icon: Settings }] },
 ]
