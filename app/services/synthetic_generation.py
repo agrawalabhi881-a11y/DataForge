@@ -282,21 +282,47 @@ def generate_synthetic_records(request, count: int, plan: Any = None):
             records.extend(engine.generate(domain, count=rule_count))
         generation_method = "hybrid"
 
-    # Duplicate phishing URLs are rejected instead of silently exported.
+    # Enforce URL uniqueness across provider batches and rule-based output.
     if request.domain in {"phishing", "phishing_urls"}:
         seen_urls: set[str] = set()
-        duplicate_urls: list[str] = []
+        unique_records = []
+        duplicate_labels = []
         for record in records:
             url = str((record.metadata or {}).get("url", "")).strip().casefold()
-            if url and url in seen_urls:
-                duplicate_urls.append(url)
-            elif url:
-                seen_urls.add(url)
-        if duplicate_urls:
-            raise RuntimeError(
-                f"Synthetic generation produced {len(duplicate_urls)} duplicate URL record(s); "
-                "the batch was rejected rather than exporting duplicate rows."
+            if not url:
+                raise RuntimeError("Synthetic phishing record is missing its URL.")
+            if url in seen_urls:
+                if method_preference not in {"hybrid", "rule_based"}:
+                    raise RuntimeError(
+                        "LLM generation produced duplicate phishing URLs. "
+                        "The dataset was rejected; use Hybrid mode to replace duplicates with rule-based records."
+                    )
+                duplicate_labels.append(str(record.label))
+                continue
+            seen_urls.add(url)
+            unique_records.append(record)
+
+        # Hybrid/rule-only runs replace duplicates with fresh rule-based records.
+        for requested_label in duplicate_labels:
+            generator_label = _LABEL_ALIASES.get(request.domain, {}).get(
+                requested_label.casefold(), requested_label.casefold()
             )
+            replacement = None
+            for _attempt in range(50):
+                candidate = generator.generate(label=generator_label)
+                candidate_url = str((candidate.metadata or {}).get("url", "")).strip().casefold()
+                if candidate_url and candidate_url not in seen_urls:
+                    candidate.label = requested_label
+                    seen_urls.add(candidate_url)
+                    replacement = candidate
+                    break
+            if replacement is None:
+                raise RuntimeError(
+                    "Could not replace duplicate phishing URLs with unique rule-based records "
+                    "after 50 attempts; refusing to export a dataset with duplicates."
+                )
+            unique_records.append(replacement)
+        records = unique_records
     if len(records) != count:
         raise RuntimeError(
             f"Synthetic generator returned {len(records)} records; expected exactly {count}."
