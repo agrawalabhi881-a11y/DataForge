@@ -2,7 +2,7 @@ name: Backend tests
 
 on:
   pull_request:
-    branches: [integration]
+    branches: [integration, main]
   push:
     branches: [integration, generator-integration]
 
