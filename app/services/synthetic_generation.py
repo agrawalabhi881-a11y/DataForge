@@ -309,7 +309,7 @@ def generate_synthetic_records(request, count: int, plan: Any = None):
             if not url:
                 raise RuntimeError("Synthetic phishing record is missing its URL.")
             if url in seen_urls:
-                if method_preference not in {"hybrid", "rule_based"}:
+                if generation_method == "llm":
                     raise RuntimeError(
                         "LLM generation produced duplicate phishing URLs. "
                         "The dataset was rejected; use Hybrid mode to replace duplicates with rule-based records."
