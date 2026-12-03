@@ -13,9 +13,13 @@ class SyntheticGenerationResponseError(ValueError):
     """Raised when an LLM batch does not match the requested synthetic schema."""
 
 
+class NoLLMProvidersConfigured(RuntimeError):
+    """Raised when no configured provider can be used for generation."""
+
+
 def _parse_records(content: str, expected_count: int, expected_label: str) -> list[dict[str, Any]]:
     cleaned = content.strip()
-    cleaned = re.sub(r"^\`\`\`(?:json)?\\s*|\\s*\`\`\`$", "", cleaned, flags=re.IGNORECASE).strip()
+    cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", cleaned, flags=re.IGNORECASE).strip()
     try:
         payload = json.loads(cleaned)
     except json.JSONDecodeError as exc:
@@ -125,9 +129,9 @@ def generate_llm_records(
     """Generate and validate LLM records using the existing multi-provider client."""
     settings = load_provider_settings()
     if not settings.available_providers:
-        raise RuntimeError(
-            "LLM synthetic generation was selected, but no provider has both an API key "
-            "and model configured. Configure GEMINI_API_KEY/GEMINI_MODEL or another provider."
+        raise NoLLMProvidersConfigured(
+            "No LLM provider has both an API key and model configured. "
+            "Configure GEMINI_API_KEY and GEMINI_MODEL, or another provider pair."
         )
     client = MultiProviderLLMClient(settings)
     labels = [
