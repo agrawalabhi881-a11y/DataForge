@@ -43,7 +43,7 @@ def _hostname_uses_ip(hostname: str) -> bool:
         return True
     except ValueError:
         pass
-    for candidate in re.findall(r"(?:\\d{1,3}\\.){3}\\d{1,3}", hostname):
+    for candidate in re.findall(r"(?:\d{1,3}\.){3}\d{1,3}", hostname):
         try:
             ipaddress.ip_address(candidate)
             return True
