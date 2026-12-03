@@ -123,3 +123,40 @@ def test_phishing_adapter_derives_canonical_url_features(monkeypatch):
     assert str(frame["ip_address_usage"].dtype) == "boolean"
     assert frame["url_length"].dtype.kind in "iu"
     assert result["generated_count"] == 4
+
+
+
+def test_phishing_rows_recompute_all_url_feature_aliases_from_url():
+    from app.services.synthetic_generation import _rows_from_records
+
+    record = SimpleNamespace(
+        metadata={
+            "url": "https://192.0.2.1/login",
+            "https_usage": False,
+            "https_status": False,
+            "ip_based_urls": False,
+            "ip_address_usage": False,
+            "domain_length": 1,
+            "number_of_dots": 99,
+            "has_ip": False,
+        },
+        record_id="quality-1",
+        label="phishing",
+        generation_method=SimpleNamespace(value="llm"),
+        data_type=SimpleNamespace(value="phishing"),
+    )
+    rows = _rows_from_records([record], SimpleNamespace(domain="phishing"))
+    row = rows[0]
+
+    assert row["https_usage"] is True
+    assert row["https_status"] is True
+    assert row["https"] is True
+    assert row["has_https"] is True
+    assert row["ip_based_urls"] is True
+    assert row["ip_address_usage"] is True
+    assert row["has_ip"] is True
+    assert row["domain"] == "192.0.2.1"
+    assert row["domain_length"] == len("192.0.2.1")
+    assert row["number_of_dots"] == 3
+    assert row["dot_count"] == 3
+    assert row["url_length"] == len("https://192.0.2.1/login")
