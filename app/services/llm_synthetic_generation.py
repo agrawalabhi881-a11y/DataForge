@@ -5,10 +5,6 @@ import json
 import re
 from typing import Any
 
-from llm_schema.config.loader import load_provider_settings
-from llm_schema.llm.client import MultiProviderLLMClient
-
-
 class SyntheticGenerationResponseError(ValueError):
     """Raised when an LLM batch does not match the requested synthetic schema."""
 
@@ -148,6 +144,9 @@ def generate_llm_records(
     default_labels: list[str] | None = None,
 ) -> tuple[list[Any], str, str]:
     """Generate and validate LLM records using the existing multi-provider client."""
+    from llm_schema.config.loader import load_provider_settings
+    from llm_schema.llm.client import MultiProviderLLMClient
+
     settings = load_provider_settings()
     if not settings.available_providers:
         raise NoLLMProvidersConfigured(
