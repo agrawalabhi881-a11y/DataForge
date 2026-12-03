@@ -119,7 +119,7 @@ def test_phishing_adapter_derives_canonical_url_features(monkeypatch):
     frame = result["dataframe"]
 
     assert {"https_status", "ip_address_usage", "url_length", "domain"}.issubset(frame.columns)
-    assert frame["https_status"].map(type).eq(bool).all()
-    assert frame["ip_address_usage"].map(type).eq(bool).all()
-    assert frame["url_length"].map(type).eq(int).all()
+    assert frame["https_status"].dtype == bool
+    assert frame["ip_address_usage"].dtype == bool
+    assert frame["url_length"].dtype.kind in "iu"
     assert result["generated_count"] == 4
