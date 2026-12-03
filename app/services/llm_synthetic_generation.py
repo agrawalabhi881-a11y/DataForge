@@ -125,6 +125,7 @@ def generate_llm_records(
     data_type: Any,
     generation_method: Any,
     record_model: Any,
+    default_labels: list[str] | None = None,
 ) -> tuple[list[Any], str, str]:
     """Generate and validate LLM records using the existing multi-provider client."""
     settings = load_provider_settings()
@@ -136,7 +137,7 @@ def generate_llm_records(
     client = MultiProviderLLMClient(settings)
     labels = [
         str(label).strip()
-        for label in (getattr(plan, "required_labels", None) or getattr(request, "required_labels", None) or [])
+        for label in (getattr(plan, "required_labels", None) or getattr(request, "required_labels", None) or default_labels or [])
     ]
     if not labels:
         raise ValueError("LLM synthetic generation requires explicit target labels.")
