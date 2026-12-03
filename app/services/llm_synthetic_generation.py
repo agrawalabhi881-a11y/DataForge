@@ -93,7 +93,7 @@ def _normalize_phishing_url(url: str, stable_key: str) -> str:
         digest = hashlib.sha256(f"{stable_key}:{candidate}".encode("utf-8")).digest()
         return f"192.0.2.{(digest[0] % 254) + 1}"
 
-    safe_host = re.sub(r"(?<![0-9])(?:[0-9]{1,3}\\.){3}[0-9]{1,3}(?![0-9])", replace_embedded_ip, safe_host)
+    safe_host = re.sub(r"(?<![0-9])(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])[.](?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])[.](?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])[.](?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])(?![0-9])", replace_embedded_ip, safe_host)
     try:
         port = parsed.port
     except ValueError as exc:
