@@ -52,6 +52,35 @@ def _hostname_uses_ip(hostname: str) -> bool:
     return False
 
 
+def _validate_synthetic_phishing_url(url: str) -> None:
+    parsed = urlparse(url)
+    if parsed.scheme.lower() not in {"http", "https"} or not parsed.hostname:
+        raise ValueError("LLM phishing records must contain a valid HTTP(S) URL.")
+    hostname = parsed.hostname.casefold()
+    try:
+        address = ipaddress.ip_address(hostname)
+    except ValueError:
+        allowed_suffixes = (".example.com", ".example.org", ".example.net", ".test")
+        if not (
+            hostname in {"example.com", "example.org", "example.net"}
+            or hostname.endswith(allowed_suffixes)
+        ):
+            raise ValueError(
+                "LLM phishing generation produced a non-reserved hostname; "
+                "only example domains, .test hosts, and documentation IPs are allowed."
+            )
+    else:
+        documentation_networks = (
+            ipaddress.ip_network("192.0.2.0/24"),
+            ipaddress.ip_network("198.51.100.0/24"),
+            ipaddress.ip_network("203.0.113.0/24"),
+        )
+        if not any(address in network for network in documentation_networks):
+            raise ValueError(
+                "LLM phishing generation produced a non-documentation IP address."
+            )
+
+
 def _rows_from_records(records, request) -> list[dict[str, Any]]:
     rows = []
     for record in records:
@@ -66,6 +95,8 @@ def _rows_from_records(records, request) -> list[dict[str, Any]]:
         if request.domain == "vulnerable_code" and "code_sample" in row:
             row["code_snippet"] = row.pop("code_sample")
         if request.domain in {"phishing", "phishing_urls"} and isinstance(row.get("url"), str):
+            if record.generation_method.value == "llm":
+                _validate_synthetic_phishing_url(row["url"])
             parsed_url = urlparse(row["url"])
             hostname = parsed_url.hostname or ""
             https_value = parsed_url.scheme.lower() == "https"
