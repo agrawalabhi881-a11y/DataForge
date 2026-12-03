@@ -32,6 +32,9 @@ def test_synthetic_adapter_generates_exact_count_and_requested_labels(domain, la
     assert sum(result["label_counts"].values()) == 6
     assert set(result["dataframe"]["_dataforge_source_type"]) == {"synthetic"}
     assert set(result["dataframe"]["_dataforge_generation_method"]) == {"rule_based"}
+    # Export preparation owns the public provenance column and derives it
+    # from _dataforge_source_type after real/synthetic rows are merged.
+    assert "dataforge_record_source" not in result["dataframe"].columns
     assert result["validation_report"]["is_valid"] is True
     assert result["validation_report"]["valid_records"] == 6
     assert result["privacy_report"]["total_records"] == 6
