@@ -590,7 +590,7 @@ def _execute(db: Session, request: DatasetRequest) -> None:
             quality_report=report,
             generation={
                 "generated_records": int(generated["generated_count"]) if generated else 0,
-                "generation_method": "rule_based" if generated else None,
+                "generation_method": generated["generation_method"] if generated else None,
                 "generator": generated["generator"] if generated else None,
                 "label_counts": generated["label_counts"] if generated else {},
                 "validation": generated["validation_report"] if generated else None,
@@ -632,7 +632,7 @@ def _execute(db: Session, request: DatasetRequest) -> None:
                     "mocked": False,
                     "planned_records": generate_count,
                     "generated_records": int(generated["generated_count"]) if generated else 0,
-                    "generation_method": "rule_based" if generated else None,
+                    "generation_method": generated["generation_method"] if generated else None,
                     "label_counts": generated["label_counts"] if generated else {},
                     "generator": generated["generator"] if generated else None,
                     "validation": generated["validation_report"] if generated else None,
