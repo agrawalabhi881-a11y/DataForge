@@ -57,6 +57,11 @@ def _validate_synthetic_phishing_url(url: str) -> None:
     if parsed.scheme.lower() not in {"http", "https"} or not parsed.hostname:
         raise ValueError("LLM phishing records must contain a valid HTTP(S) URL.")
     hostname = parsed.hostname.casefold()
+    documentation_networks = (
+        ipaddress.ip_network("192.0.2.0/24"),
+        ipaddress.ip_network("198.51.100.0/24"),
+        ipaddress.ip_network("203.0.113.0/24"),
+    )
     try:
         address = ipaddress.ip_address(hostname)
     except ValueError:
@@ -69,12 +74,13 @@ def _validate_synthetic_phishing_url(url: str) -> None:
                 "LLM phishing generation produced a non-reserved hostname; "
                 "only example domains, .test hosts, and documentation IPs are allowed."
             )
+        for candidate in re.findall(r"(?:\d{1,3}\.){3}\d{1,3}", hostname):
+            embedded_address = ipaddress.ip_address(candidate)
+            if not any(embedded_address in network for network in documentation_networks):
+                raise ValueError(
+                    "LLM phishing generation embedded a non-documentation IP address."
+                )
     else:
-        documentation_networks = (
-            ipaddress.ip_network("192.0.2.0/24"),
-            ipaddress.ip_network("198.51.100.0/24"),
-            ipaddress.ip_network("203.0.113.0/24"),
-        )
         if not any(address in network for network in documentation_networks):
             raise ValueError(
                 "LLM phishing generation produced a non-documentation IP address."
