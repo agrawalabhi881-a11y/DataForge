@@ -343,9 +343,15 @@ def _execute(db: Session, request: DatasetRequest) -> None:
                 db.commit()
                 raise
             generation_job.generated_count = int(generated["generated_count"])
+            generation_job.method = (
+                "llm_based"
+                if generated.get("generation_method") == "llm"
+                else "rule_based"
+            )
             generation_job.status = "completed"
             generation_job.config = {
                 **generation_job.config,
+                "generation_method": generated.get("generation_method", "rule_based"),
                 "label_counts": generated["label_counts"],
                 "generator": generated["generator"],
                 "validation": generated["validation_report"],
@@ -584,7 +590,7 @@ def _execute(db: Session, request: DatasetRequest) -> None:
             quality_report=report,
             generation={
                 "generated_records": int(generated["generated_count"]) if generated else 0,
-                "generation_method": "rule_based" if generated else None,
+                "generation_method": generated["generation_method"] if generated else None,
                 "generator": generated["generator"] if generated else None,
                 "label_counts": generated["label_counts"] if generated else {},
                 "validation": generated["validation_report"] if generated else None,
@@ -626,7 +632,7 @@ def _execute(db: Session, request: DatasetRequest) -> None:
                     "mocked": False,
                     "planned_records": generate_count,
                     "generated_records": int(generated["generated_count"]) if generated else 0,
-                    "generation_method": "rule_based" if generated else None,
+                    "generation_method": generated["generation_method"] if generated else None,
                     "label_counts": generated["label_counts"] if generated else {},
                     "generator": generated["generator"] if generated else None,
                     "validation": generated["validation_report"] if generated else None,

@@ -1,6 +1,7 @@
 """DataForge - Data Engineering: phishing URL feature preparation."""
 from dataclasses import dataclass
 from urllib.parse import urlsplit
+import ipaddress
 import math
 import re
 import pandas as pd
@@ -20,7 +21,7 @@ def process_phishing(dataframe: pd.DataFrame, url_column: str = "url", label_col
     result = dataframe.copy(deep=True)
     result["original_url"] = result[url_column]
     reasons = []
-    domains, subdomains, tlds, depths, https, entropy, normalized = [], [], [], [], [], [], []
+    domains, subdomains, tlds, depths, https, ip_address_usage, entropy, normalized = [], [], [], [], [], [], [], []
     for value in result[url_column]:
         reason = None
         host = ""
@@ -43,6 +44,20 @@ def process_phishing(dataframe: pd.DataFrame, url_column: str = "url", label_col
         subdomains.append(max(0, len(labels)-2) if reason is None else pd.NA)
         depths.append(len([x for x in parsed.path.split("/") if x]) if reason is None else pd.NA)
         https.append(parsed.scheme.lower() == "https" if reason is None else pd.NA)
+        uses_ip = False
+        if reason is None:
+            try:
+                ipaddress.ip_address(host)
+                uses_ip = True
+            except ValueError:
+                for candidate in re.findall(r"(?:\d{1,3}\.){3}\d{1,3}", host):
+                    try:
+                        ipaddress.ip_address(candidate)
+                        uses_ip = True
+                        break
+                    except ValueError:
+                        continue
+        ip_address_usage.append(uses_ip if reason is None else pd.NA)
         normalized.append(url if reason is None else pd.NA)
         if url:
             entropy.append(-sum((url.count(ch)/len(url))*math.log2(url.count(ch)/len(url)) for ch in set(url)))
@@ -55,6 +70,8 @@ def process_phishing(dataframe: pd.DataFrame, url_column: str = "url", label_col
     result["subdomain_count"] = subdomains
     result["path_depth"] = depths
     result["https"] = https
+    result["https_status"] = pd.array(https, dtype="boolean")
+    result["ip_address_usage"] = pd.array(ip_address_usage, dtype="boolean")
     result["url_length"] = [len(v) if isinstance(v, str) else pd.NA for v in normalized]
     result["domain_length"] = [len(v) if isinstance(v, str) else pd.NA for v in domains]
     result["entropy"] = entropy
