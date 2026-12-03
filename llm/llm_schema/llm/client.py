@@ -107,8 +107,11 @@ class MultiProviderLLMClient:
                     try:
                         response_validator(response.content)
                     except ValueError as error:
+                        # Keep the actionable schema/JSON reason while never logging
+                        # the provider response body or credentials.
+                        detail = str(error).strip() or type(error).__name__
                         raise InvalidLLMResponseError(
-                            "The LLM response failed validation"
+                            f"Response validation failed: {detail[:300]}"
                         ) from error
 
                 return response
@@ -118,9 +121,9 @@ class MultiProviderLLMClient:
                     f"{provider.value}: {type(error).__name__}"
                 )
 
-            except InvalidLLMResponseError:
+            except InvalidLLMResponseError as error:
                 failures.append(
-                    f"{provider.value}: Invalid LLM response"
+                    f"{provider.value}: {str(error)[:350]}"
                 )
 
         if not self.settings.available_providers:
