@@ -181,7 +181,18 @@ def _execute(db: Session, request: DatasetRequest) -> None:
 
     # 3. Bound external acquisition to the real-data share needed by the request.
     # For an explicit mixed request, reserve the configured synthetic share up front.
-    requested_preference = parsing.get("data_preference") or "real_preferred"
+    explicit_preferences = {
+        "real_only": "real_only",
+        "synthetic_only": "synthetic_only",
+        "real_plus_synthetic": "both",
+    }
+    # A form selection is authoritative; Adaptive leaves request.strategy unset
+    # and continues to use the LLM-inferred preference / adaptive default.
+    requested_preference = (
+        explicit_preferences.get(request.strategy)
+        or parsing.get("data_preference")
+        or "real_preferred"
+    )
     if requested_preference == "synthetic_only":
         real_record_limit = 0
     elif requested_preference == "both":
@@ -291,7 +302,7 @@ def _execute(db: Session, request: DatasetRequest) -> None:
                 record_count=request.record_count,
                 required_features=request.required_features,
                 required_labels=request.required_labels,
-                data_preference=parsing.get("data_preference") or "real_preferred",
+                data_preference=requested_preference,
                 allow_synthetic_fallback=(
                     parsing.get("allow_synthetic_fallback")
                     if parsing.get("allow_synthetic_fallback") is not None
