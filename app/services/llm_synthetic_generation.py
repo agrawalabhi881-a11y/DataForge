@@ -1,9 +1,12 @@
 """LLM-backed synthetic record generation using DataForge's shared LLM client."""
 from __future__ import annotations
 
+import hashlib
+import ipaddress
 import json
 import re
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 class SyntheticGenerationResponseError(ValueError):
     """Raised when an LLM batch does not match the requested synthetic schema."""
@@ -58,6 +61,37 @@ def _parse_records(
                 f"Record {index} is missing required feature(s): {', '.join(missing)}."
             )
     return records
+
+
+def _normalize_phishing_url(url: str, stable_key: str) -> str:
+    """Rewrite generated URL hosts to reserved, non-routable documentation hosts."""
+    parsed = urlsplit(str(url).strip())
+    if parsed.scheme.lower() not in {"http", "https"} or not parsed.hostname:
+        raise SyntheticGenerationResponseError("LLM phishing records must contain a valid HTTP(S) URL.")
+    hostname = parsed.hostname.rstrip(".").casefold()
+    networks = (ipaddress.ip_network("192.0.2.0/24"), ipaddress.ip_network("198.51.100.0/24"), ipaddress.ip_network("203.0.113.0/24"))
+    try:
+        address = ipaddress.ip_address(hostname)
+    except ValueError:
+        allowed = hostname in {"example.com", "example.org", "example.net"} or hostname.endswith((".example.com", ".example.org", ".example.net", ".test"))
+        if allowed:
+            safe_host = hostname
+        else:
+            labels = [re.sub(r"[^a-z0-9-]", "-", part.casefold()).strip("-")[:40] for part in hostname.split(".")]
+            prefix = ".".join(part for part in labels if part)[-120:] or "generated"
+            safe_host = f"{prefix}.example.test"
+    else:
+        if any(address in network for network in networks):
+            safe_host = str(address)
+        else:
+            digest = hashlib.sha256(stable_key.encode("utf-8")).digest()
+            safe_host = f"192.0.2.{(digest[0] % 254) + 1}"
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise SyntheticGenerationResponseError("LLM phishing URL contains an invalid port.") from exc
+    netloc = f"{safe_host}:{port}" if port is not None else safe_host
+    return urlunsplit((parsed.scheme.lower(), netloc, parsed.path or "/", parsed.query, parsed.fragment))
 
 
 def _allocate_labels(count: int, labels: list[str], minimums: dict[str, int]) -> dict[str, int]:
@@ -197,6 +231,8 @@ def generate_llm_records(
 
             for index, item in enumerate(payload_records):
                 features = dict(item["features"])
+                if str(request.domain) in {"phishing", "phishing_urls"} and isinstance(features.get("url"), str):
+                    features["url"] = _normalize_phishing_url(features["url"], f"{getattr(request, 'id', 'request')}:{batch_number}:{index}")
                 missing = [
                     feature for feature in required_features
                     if feature not in features or features[feature] is None
