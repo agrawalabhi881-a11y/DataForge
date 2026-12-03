@@ -3,6 +3,7 @@ import pytest
 from app.services.synthetic_generation import _validate_synthetic_phishing_url
 from app.services.llm_synthetic_generation import (
     SyntheticGenerationResponseError,
+    _normalize_phishing_url,
     _parse_records,
 )
 
@@ -90,3 +91,22 @@ def test_llm_phishing_url_must_use_reserved_hostnames_or_documentation_ips():
 def test_llm_phishing_url_rejects_public_ip_embedded_in_reserved_domain():
     with pytest.raises(ValueError, match="embedded a non-documentation IP"):
         _validate_synthetic_phishing_url("https://8.8.8.8.example.test/login")
+
+
+@pytest.mark.parametrize(
+    ("source", "expected_host"),
+    [
+        ("https://real-bank.example/login", "real-bank.example.example.test"),
+        ("http://8.8.8.8/login", None),
+        ("https://login.example.test/account", "login.example.test"),
+        ("https://8.8.8.8.example.test/login", None),
+    ],
+)
+def test_llm_phishing_urls_are_normalized_to_reserved_hosts(source, expected_host):
+    from urllib.parse import urlsplit
+
+    normalized = _normalize_phishing_url(source, "request-9:1:0")
+    host = urlsplit(normalized).hostname
+    if expected_host is not None:
+        assert host == expected_host
+    _validate_synthetic_phishing_url(normalized)
