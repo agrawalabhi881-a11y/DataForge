@@ -167,3 +167,27 @@ def test_fallback_uses_next_provider_after_invalid_response():
     assert result.content == "Valid response"
     assert result.provider == LLMProvider.GROQ
     assert attempted == [LLMProvider.GEMINI, LLMProvider.GROQ]
+
+
+def test_fallback_reports_specific_validation_failure_without_response_body():
+    client = MultiProviderLLMClient(create_test_settings())
+
+    def mock_complete(provider, prompt):
+        return LLMResponse(
+            content='{"records":[]}',
+            provider=provider,
+            model=client.settings.providers[provider].model,
+        )
+
+    def validate_response(content):
+        raise ValueError("Record 0 is missing required feature(s): url.")
+
+    client.complete = mock_complete
+
+    with pytest.raises(RuntimeError) as error:
+        client.complete_with_fallback("Test prompt", response_validator=validate_response)
+
+    message = str(error.value)
+    assert "gemini: Response validation failed: Record 0 is missing required feature(s): url." in message
+    assert "groq: Response validation failed: Record 0 is missing required feature(s): url." in message
+    assert '{"records":[]}' not in message
