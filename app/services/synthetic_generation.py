@@ -108,15 +108,22 @@ def _rows_from_records(records, request) -> list[dict[str, Any]]:
             https_value = parsed_url.scheme.lower() == "https"
             ip_value = _hostname_uses_ip(hostname)
             # Derive URL facts deterministically rather than trusting generated claims.
+            domain_length = len(hostname)
+            dot_count = hostname.count(".")
+            # All aliases are derived from the parsed URL, never trusted from model output.
             row.update({
                 "domain": hostname,
+                "domain_length": domain_length,
                 "url_length": len(row["url"]),
                 "https_status": https_value,
+                "https_usage": https_value,
                 "ip_address_usage": ip_value,
+                "ip_based_urls": ip_value,
                 "https": https_value,
                 "has_https": https_value,
                 "has_ip": ip_value,
-                "dot_count": hostname.count("."),
+                "dot_count": dot_count,
+                "number_of_dots": dot_count,
             })
         rows.append(row)
     return rows
@@ -162,9 +169,9 @@ def generate_synthetic_records(request, count: int, plan: Any = None):
     method_preference = os.getenv(
         "DATAFORGE_SYNTHETIC_GENERATION_METHOD", "auto"
     ).strip().lower()
-    if method_preference not in {"auto", "llm", "rule_based"}:
+    if method_preference not in {"auto", "llm", "rule_based", "hybrid"}:
         raise ValueError(
-            "DATAFORGE_SYNTHETIC_GENERATION_METHOD must be one of: auto, llm, rule_based."
+            "DATAFORGE_SYNTHETIC_GENERATION_METHOD must be one of: auto, llm, rule_based, hybrid."
         )
 
     records = None
@@ -189,9 +196,9 @@ def generate_synthetic_records(request, count: int, plan: Any = None):
                 record_model=SyntheticRecord,
                 default_labels=list(getattr(generator, "SUPPORTED_LABELS", ())),
             )
-            generation_method = "llm"
+            generation_method = "hybrid" if method_preference == "hybrid" else "llm"
         except NoLLMProvidersConfigured:
-            if method_preference == "llm":
+            if method_preference in {"llm", "hybrid"}:
                 raise
             logger.warning(
                 "No LLM provider is configured for synthetic generation; "
@@ -241,6 +248,54 @@ def generate_synthetic_records(request, count: int, plan: Any = None):
         else:
             records = engine.generate(domain, count=count)
 
+    if method_preference == "hybrid":
+        if count < 2:
+            raise ValueError("Hybrid generation requires at least 2 records so both generators contribute.")
+        ratio = float(os.getenv("DATAFORGE_SYNTHETIC_HYBRID_LLM_RATIO", "0.7"))
+        if not 0.0 < ratio < 1.0:
+            raise ValueError("DATAFORGE_SYNTHETIC_HYBRID_LLM_RATIO must be greater than 0 and less than 1.")
+        llm_count = max(1, min(count - 1, round(count * ratio)))
+        # The LLM phase above generated the full count; keep the configured LLM share
+        # and replace the excess with deterministic rule-based records.
+        records = records[:llm_count]
+        rule_count = count - len(records)
+        supported_labels = tuple(getattr(generator, "SUPPORTED_LABELS", ()))
+        aliases = _LABEL_ALIASES.get(request.domain, {})
+        if requested_labels:
+            label_counts: dict[str, int] = {}
+            for index in range(rule_count):
+                label = requested_labels[index % len(requested_labels)]
+                label_counts[label] = label_counts.get(label, 0) + 1
+            for requested_label, amount in label_counts.items():
+                generator_label = aliases.get(requested_label.casefold(), requested_label.casefold())
+                if generator_label not in supported_labels:
+                    raise ValueError(
+                        f"Rule-based hybrid generation does not support label '{requested_label}'. "
+                        f"Supported labels: {supported_labels}."
+                    )
+                batch = engine.generate(domain, count=amount, label=generator_label)
+                for record in batch:
+                    record.label = requested_label
+                records.extend(batch)
+        else:
+            records.extend(engine.generate(domain, count=rule_count))
+        generation_method = "hybrid"
+
+    # Duplicate phishing URLs are rejected instead of silently exported.
+    if request.domain in {"phishing", "phishing_urls"}:
+        seen_urls: set[str] = set()
+        duplicate_urls: list[str] = []
+        for record in records:
+            url = str((record.metadata or {}).get("url", "")).strip().casefold()
+            if url and url in seen_urls:
+                duplicate_urls.append(url)
+            elif url:
+                seen_urls.add(url)
+        if duplicate_urls:
+            raise RuntimeError(
+                f"Synthetic generation produced {len(duplicate_urls)} duplicate URL record(s); "
+                "the batch was rejected rather than exporting duplicate rows."
+            )
     if len(records) != count:
         raise RuntimeError(
             f"Synthetic generator returned {len(records)} records; expected exactly {count}."
@@ -263,6 +318,8 @@ def generate_synthetic_records(request, count: int, plan: Any = None):
                 frame[feature] = pd.array(frame[feature], dtype="boolean")
     frame["_dataforge_source_type"] = "synthetic"
     frame["_dataforge_generation_method"] = generation_method
+    frame["dataforge_record_source"] = "synthetic"
+    frame["_dataforge_record_generation_method"] = frame["generation_method"].astype(str)
     frame["_dataforge_record_id"] = frame["record_id"].astype(str)
 
     requested_features = set(request.required_features or [])
