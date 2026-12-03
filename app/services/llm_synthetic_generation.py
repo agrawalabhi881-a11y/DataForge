@@ -183,6 +183,8 @@ def generate_llm_records(
                     derivable = {"domain", "url_length", "https", "has_https", "has_ip",
                                  "https_status", "ip_address_usage", "dot_count"}
                     missing = [feature for feature in missing if feature not in derivable]
+                    if any(feature in required_features for feature in derivable) and not features.get("url"):
+                        missing.append("url (required to derive URL features)")
                 if missing:
                     raise SyntheticGenerationResponseError(
                         f"LLM record is missing required feature(s): {', '.join(missing)}."
