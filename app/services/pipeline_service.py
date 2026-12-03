@@ -343,9 +343,15 @@ def _execute(db: Session, request: DatasetRequest) -> None:
                 db.commit()
                 raise
             generation_job.generated_count = int(generated["generated_count"])
+            generation_job.method = (
+                "llm_based"
+                if generated.get("generation_method") == "llm"
+                else "rule_based"
+            )
             generation_job.status = "completed"
             generation_job.config = {
                 **generation_job.config,
+                "generation_method": generated.get("generation_method", "rule_based"),
                 "label_counts": generated["label_counts"],
                 "generator": generated["generator"],
                 "validation": generated["validation_report"],
