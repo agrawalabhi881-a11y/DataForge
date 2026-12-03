@@ -19,3 +19,13 @@ def test_phishing_processor_derives_canonical_https_and_ip_features():
     assert result["ip_address_usage"].tolist() == [False, True, True]
     assert str(result["https_status"].dtype) == "boolean"
     assert str(result["ip_address_usage"].dtype) == "boolean"
+
+
+def test_phishing_processor_marks_derived_features_unavailable_for_invalid_urls():
+    frame = pd.DataFrame({"url": ["not-a-url"], "label": ["unknown"]})
+
+    result = process_phishing(frame).dataframe
+
+    assert pd.isna(result.loc[0, "https_status"])
+    assert pd.isna(result.loc[0, "ip_address_usage"])
+    assert result.loc[0, "rejection_reason"] == "invalid_http_url"
