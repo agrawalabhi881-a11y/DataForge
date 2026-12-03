@@ -362,7 +362,9 @@ def generate_synthetic_records(request, count: int, plan: Any = None):
                 frame[feature] = pd.array(frame[feature], dtype="boolean")
     frame["_dataforge_source_type"] = "synthetic"
     frame["_dataforge_generation_method"] = generation_method
-    frame["dataforge_record_source"] = "synthetic"
+    # The pipeline derives the exported dataforge_record_source column from
+    # _dataforge_source_type for both real and synthetic rows. Do not create
+    # the public column here, or export preparation would see a collision.
     frame["_dataforge_record_generation_method"] = frame["generation_method"].astype(str)
     frame["_dataforge_record_id"] = frame["record_id"].astype(str)
 
