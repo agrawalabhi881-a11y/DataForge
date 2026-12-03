@@ -67,7 +67,7 @@ def _build_prompt(
     required_features: list[str],
     batch_number: int,
 ) -> str:
-    domain = str(request.domain)
+    domain = {"phishing_urls": "phishing"}.get(str(request.domain), str(request.domain))
     constraints = {
         "phishing": (
             "Generate harmless, fictional URL examples only. Use reserved example domains "
