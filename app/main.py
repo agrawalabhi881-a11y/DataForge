@@ -16,8 +16,8 @@ app = FastAPI(
 app.add_middleware(
     SessionMiddleware,
     secret_key=settings.session_secret_key,
-    same_site="lax",
-    https_only=False,
+    same_site="none",
+    https_only=True,
     max_age=60 * 60 * 24 * 7,  # 7 days
 )
 
