@@ -155,6 +155,13 @@ def _execute(db: Session, request: DatasetRequest) -> None:
     with tracked_stage(db, request.id, "requirement_parsing") as stage:
         parsing = module_integrations.parse_request_requirements(request)
         warnings.extend(parsing.get("warnings", []))
+        # The Create Dataset form no longer asks users to enumerate these.
+        # Use the LLM parser output as the canonical inferred requirements,
+        # while preserving explicit API-supplied values when present.
+        request.required_features = request.required_features or parsing.get("inferred_features", [])
+        request.required_labels = request.required_labels or parsing.get("inferred_labels", [])
+        db.add(request)
+        db.flush()
         stage.message = (
             f"LLM parsing {parsing.get('status')}: "
             f"{len(parsing.get('inferred_features', []))} feature(s), "
