@@ -304,14 +304,24 @@ def _execute(db: Session, request: DatasetRequest) -> None:
                 required_labels=request.required_labels,
                 data_preference=requested_preference,
                 allow_synthetic_fallback=(
-                    parsing.get("allow_synthetic_fallback")
-                    if parsing.get("allow_synthetic_fallback") is not None
-                    else True
+                    True
+                    if request.strategy == "real_plus_synthetic"
+                    else (
+                        parsing.get("allow_synthetic_fallback")
+                        if parsing.get("allow_synthetic_fallback") is not None
+                        else True
+                    )
                 ),
             ),
             assessment,
             eligible_sources,
         )
+        if request.strategy == "real_plus_synthetic" and decision.strategy != "real_plus_synthetic":
+            raise ValueError(
+                "Mixed Data was selected, but DataForge could not find eligible real data "
+                "that meets the quality requirements. Check source availability and quality, "
+                "or choose Adaptive or Synthetic Only."
+            )
         request.strategy = decision.strategy
         warnings.extend(decision.warnings)
         stage.message = f"{decision.strategy}: " + "; ".join(decision.reasons)[:350]
