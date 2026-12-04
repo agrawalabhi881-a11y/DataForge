@@ -28,7 +28,8 @@ class Settings(BaseSettings):
     google_client_id: str = ""
     google_client_secret: str = ""
     google_redirect_uri: str = "http://localhost:5000/api/v1/auth/google/callback"
-    post_login_redirect: str = "http://localhost:5000/docs"
+    # Override only when the frontend callback route differs from /auth/callback.
+    post_login_redirect: str = ""
 
     model_config = SettingsConfigDict(
         env_file=ROOT_ENV_FILE,
