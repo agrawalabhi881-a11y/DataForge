@@ -35,6 +35,15 @@ async def google_callback(
     request: Request,
     db: Session = Depends(get_db),
 ):
+    # A browser may replay the callback after the first request has already
+    # exchanged the code and established the session. Do not treat that replay
+    # as a fresh unauthenticated login attempt.
+    if request.session.get("user_id"):
+        destination = settings.post_login_redirect or (
+            f"{settings.frontend_url.rstrip('/')}/auth/callback"
+        )
+        return RedirectResponse(destination)
+
     try:
         token = await oauth.google.authorize_access_token(request)
     except Exception:
@@ -77,7 +86,10 @@ async def google_callback(
     request.session.clear()
     request.session["user_id"] = user.id
 
-    return RedirectResponse(settings.post_login_redirect)
+    destination = settings.post_login_redirect or (
+        f"{settings.frontend_url.rstrip('/')}/auth/callback"
+    )
+    return RedirectResponse(destination)
 
 
 @router.get("/me", response_model=UserOut, summary="Who is logged in?")
