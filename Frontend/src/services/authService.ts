@@ -1,4 +1,3 @@
-
 import { api } from '../api/client'
 import type { User } from '../types'
 
@@ -60,8 +59,11 @@ export const authService = {
       throw new Error('Google sign-in is not configured.')
     }
 
-    const baseURL = api.defaults.baseURL ?? 'http://localhost:5000/api/v1'
-    const oauthUrl = new URL(`${baseURL.replace(/\/+$/, '')}/auth/google/login`)
+    const baseURL = api.defaults.baseURL ?? '/api/v1'
+    const oauthUrl = new URL(
+      `${baseURL.replace(/\\/+$/, '')}/auth/google/login`,
+      window.location.origin,
+    )
 
     window.location.assign(oauthUrl.toString())
   },
