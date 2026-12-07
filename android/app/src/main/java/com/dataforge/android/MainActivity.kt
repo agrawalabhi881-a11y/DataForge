@@ -126,7 +126,7 @@ private fun DataForgeRoot(
         }
     }
 
-    LaunchedEffect(Unit) { refresh() }
+    LaunchedEffect(Unit) { if (callbackUri == null) refresh() }
 
     LaunchedEffect(callbackUri) {
         val uri = callbackUri ?: return@LaunchedEffect
