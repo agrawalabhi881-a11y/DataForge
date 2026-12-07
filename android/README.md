@@ -4,28 +4,40 @@ Native Android client for DataForge, built with Kotlin and Jetpack Compose.
 
 ## Architecture
 
-Android app -> HTTPS FastAPI API -> existing Railway PostgreSQL database.
+Android app -> HTTPS FastAPI API -> the existing PostgreSQL database.
 
 The Android app never connects directly to PostgreSQL and does not duplicate backend business logic.
 
 ## Configuration
 
-- Application ID: com.dataforge.android
+- Application ID: `com.dataforge.android`
 - Minimum Android: API 26
 - UI: Jetpack Compose + Material 3
 - Networking: Retrofit + OkHttp
-- API base URL: production Railway backend, configured in app/build.gradle.kts
+- API base URL: Railway backend, configured in `app/build.gradle.kts`
 
-## Backend authentication dependency
+## Mobile sign-in
 
-The current FastAPI backend authenticates requests through a Starlette browser session cookie. A secure mobile OAuth handoff is not yet implemented. Android must not embed the Google client secret or try to reuse Chrome's private cookie store.
+1. Android creates a random PKCE verifier and OAuth state.
+2. It opens `/api/v1/auth/mobile/google/login` in the system browser.
+3. The backend uses the existing Google OAuth client and callback, then redirects a short-lived, single-use authorization code to `dataforge://auth/callback`.
+4. Android checks the returned state and exchanges the code plus PKCE verifier.
+5. The backend returns a 15-minute access token and a rotating 30-day refresh token.
+6. The app encrypts tokens and pending PKCE state with an AES-GCM key held by Android Keystore.
+7. API requests use bearer access tokens. OkHttp rotates the refresh token after an expired access token response. Sign-out revokes the mobile session.
 
-The next backend change must implement a short-lived, single-use OAuth authorization code returned to a verified Android App Link, exchanged by the app for revocable mobile access and refresh tokens. Store tokens using Android Keystore-backed encryption. Until then, the app deliberately displays the sign-in requirement instead of fabricating an authenticated user.
+The custom URI scheme is protected against intercepted-code use by PKCE. Before publishing, consider moving the callback to a verified HTTPS Android App Link and publish the matching Digital Asset Links file with the release signing certificate fingerprint.
 
-## Current implementation
+## Backend configuration
 
-The repository contains Android Gradle configuration, the app manifest, API response/request models, Retrofit API mappings for the existing FastAPI routes, a repository layer, and Compose workspace screens for dashboard, projects, dataset requests, discovery, datasets, quality/lineage display, export creation, and account.
+Set `MOBILE_TOKEN_SECRET` to a separate cryptographically random secret of at least 32 characters. Do not reuse `SESSION_SECRET_KEY`. Set `MOBILE_REDIRECT_URI=dataforge://auth/callback` unless the Android callback scheme is intentionally changed. Google OAuth continues using the existing client ID, client secret, and callback URL.
+
+The Alembic revision `7d3f8a9c1b20` adds mobile authorization-code and session tables. Apply it with `alembic upgrade head` only after validating the migration in a test database. It has not been applied to the production Railway database.
+
+## Current app coverage
+
+The repository contains Android Gradle configuration, API models and Retrofit mappings, a repository layer, secure mobile authentication, and Compose screens for dashboard, projects, requests, discovery, datasets, quality/lineage display, export creation, and account. This is an initial app implementation, not yet verified as feature-complete parity with the website.
 
 ## Build and verification
 
-Open the android directory in Android Studio, allow Gradle sync, then build the app. This initial scaffold has not yet been built on a local Android SDK. Fix any dependency or compiler issues found during the first Gradle sync before extending features.
+Open the `android` directory in Android Studio, allow Gradle sync, then build and run on an emulator or device. The Android project has not yet been compiled or tested on a local Android SDK; do not treat an APK as release-ready until that verification is complete.
