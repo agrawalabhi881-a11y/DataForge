@@ -161,7 +161,7 @@ private fun DataForgeRoot(
     }
 
     if (user != null) {
-        WorkspaceScreen(repository, user!!) {
+        WebParityScreen(repository, user!!) {
             repository.logout()
             user = null
             message = "Signed out"
