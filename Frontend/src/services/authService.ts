@@ -60,8 +60,12 @@ export const authService = {
       throw new Error('Google sign-in is not configured.')
     }
 
-    const baseURL = api.defaults.baseURL ?? 'http://localhost:5000/api/v1'
-    const oauthUrl = new URL(`${baseURL.replace(/\/+$/, '')}/auth/google/login`)
+    const baseURL = api.defaults.baseURL ?? '/api/v1'
+    const normalizedBaseURL = baseURL.replace(/\/+$/, '')
+    const oauthUrl = new URL(
+      `${normalizedBaseURL}/auth/google/login`,
+      window.location.origin,
+    )
 
     window.location.assign(oauthUrl.toString())
   },
