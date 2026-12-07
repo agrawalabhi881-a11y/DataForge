@@ -61,7 +61,7 @@ class MainActivity : ComponentActivity() {
             Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP
         )
         TokenStore.savePendingAuth(verifier, state)
-        val loginUri = Uri.parse(BuildConfig.API_BASE_URL + "auth/mobile/google/login")
+        val loginUri = Uri.parse("https://data-forge-nine-gamma.vercel.app/api/v1/auth/mobile/google/login")
             .buildUpon()
             .appendQueryParameter("code_challenge", challenge)
             .appendQueryParameter("state", state)
