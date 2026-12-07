@@ -9,9 +9,12 @@ from app.models.quality_report import QualityReport
 from app.models.lineage import DatasetLineage
 from app.models.export import Export
 from app.models.pipeline_stage import PipelineStage
+from app.models.mobile_auth_code import MobileAuthCode
+from app.models.mobile_session import MobileSession
 
 __all__ = [
     "User", "Project", "DatasetRequest", "DatasetSpecification", "DataSource",
     "Dataset", "AcquisitionJob", "ProcessingJob", "GenerationJob",
-    "QualityReport", "DatasetLineage", "Export","PipelineStage",
+    "QualityReport", "DatasetLineage", "Export", "PipelineStage",
+    "MobileAuthCode", "MobileSession",
 ]
