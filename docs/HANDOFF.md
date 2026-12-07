@@ -1,7 +1,7 @@
 # DataForge Backend: Handoff for Persons 3 to 6
 
 Base URL: `http://localhost:5000/api/v1`. Interactive docs: `http://localhost:5000/docs`.
-Login: open `/auth/google/login` in the browser (use `localhost`, not `127.0.0.1`). All other endpoints need the login cookie.
+Web login: open `/auth/google/login` in the browser (use `localhost`, not `127.0.0.1`). Website requests continue using the Starlette session cookie. Android login starts at `/auth/mobile/google/login`, exchanges a single-use PKCE code at `/auth/mobile/exchange`, and then uses bearer access tokens with rotating refresh tokens. Configure `MOBILE_TOKEN_SECRET` (32+ characters, separate from `SESSION_SECRET_KEY`) before enabling mobile login. The mobile tables are added by Alembic revision `7d3f8a9c1b20`.
 Other users' data always returns 404.
 
 ## Endpoints
@@ -10,7 +10,11 @@ Other users' data always returns 404.
 |---|---|---|
 | Auth | GET `/auth/google/login` | Start Google login |
 | Auth | GET `/auth/me` | Who is logged in |
-| Auth | POST `/auth/logout` | Log out |
+| Auth | POST `/auth/logout` | Clear the browser session |
+| Auth | GET `/auth/mobile/google/login` | Start Android Google OAuth (PKCE) |
+| Auth | POST `/auth/mobile/exchange` | Exchange one-time code and verifier for mobile tokens |
+| Auth | POST `/auth/mobile/refresh` | Rotate mobile refresh token |
+| Auth | POST `/auth/mobile/logout` | Revoke mobile session |
 | Projects | POST `/projects`, GET `/projects` | Create, list (`status`, `limit`, `offset`) |
 | Projects | GET, PATCH, DELETE `/projects/{id}` | View, rename or archive, delete (cascades) |
 | Requests | POST `/requests` | Submit a dataset request |
