@@ -23,6 +23,8 @@ def require_mobile_token_secret() -> str:
     secret = settings.mobile_token_secret
     if len(secret) < 32:
         raise RuntimeError("MOBILE_TOKEN_SECRET must contain at least 32 characters")
+    if secret == settings.session_secret_key:
+        raise RuntimeError("MOBILE_TOKEN_SECRET must be different from SESSION_SECRET_KEY")
     return secret
 
 
