@@ -1,5 +1,6 @@
 package com.dataforge.android.data
 
+import okhttp3.ResponseBody
 import retrofit2.http.*
 
 interface DataForgeApi {
@@ -42,9 +43,17 @@ interface DataForgeApi {
     @GET("datasets/{id}") suspend fun dataset(@Path("id") id: Int): Dataset
     @GET("datasets/{id}/quality") suspend fun quality(@Path("id") id: Int): QualityReport
     @GET("datasets/{id}/lineage") suspend fun lineage(@Path("id") id: Int): List<Lineage>
+    @GET("analytics/datasets/{id}/profile") suspend fun profile(@Path("id") id: Int): Map<String, Any?>
+    @GET("analytics/compare") suspend fun compare(
+        @Query("left_id") leftId: Int, @Query("right_id") rightId: Int
+    ): Map<String, Any?>
+
     @POST("datasets/{id}/exports") suspend fun createExport(
         @Path("id") id: Int, @Body body: ExportCreate
     ): DataExport
     @GET("datasets/{id}/exports") suspend fun exports(@Path("id") id: Int): List<DataExport>
     @GET("exports/{id}") suspend fun export(@Path("id") id: Int): DataExport
+    @Streaming
+    @GET("exports/{id}/download")
+    suspend fun downloadExport(@Path("id") id: Int): ResponseBody
 }
