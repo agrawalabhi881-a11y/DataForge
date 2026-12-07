@@ -48,7 +48,6 @@ fun WebParityScreen(repository: DataForgeRepository, user: User, onSignOut: susp
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     var globalError by remember { mutableStateOf<String?>(null) }
-    val scope = rememberCoroutineScope()
     val groups = ForgePage.entries.groupBy { it.group }
     ModalNavigationDrawer(
         drawerState = drawerState,
