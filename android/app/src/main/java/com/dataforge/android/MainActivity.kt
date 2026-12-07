@@ -6,7 +6,6 @@ import android.os.Bundle
 import android.util.Base64
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
@@ -85,11 +84,18 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun DataForgeTheme(content: @Composable () -> Unit) {
-    val scheme = if (isSystemInDarkTheme()) darkColorScheme(
-        primary = Color(0xFFB7F36B), secondary = Color(0xFF91C95A)
-    ) else lightColorScheme(
-        primary = Color(0xFF527D22), secondary = Color(0xFF6B9636),
-        background = Color(0xFFF7F8F4)
+    // DataForge's web workspace is intentionally light regardless of the device theme.
+    // Keep the Android app visually consistent with the website reference.
+    val scheme = lightColorScheme(
+        primary = Color(0xFF527D22),
+        onPrimary = Color.White,
+        secondary = Color(0xFF6B9636),
+        background = Color(0xFFF5F4EF),
+        onBackground = Color(0xFF1C1D1A),
+        surface = Color(0xFFFFFEFB),
+        onSurface = Color(0xFF1C1D1A),
+        surfaceVariant = Color(0xFFECEAE3),
+        onSurfaceVariant = Color(0xFF6B6D66)
     )
     MaterialTheme(colorScheme = scheme, content = content)
 }
