@@ -77,8 +77,10 @@ async def mobile_google_login(
 ):
     if not settings.google_client_id or not settings.google_client_secret:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Google login is not configured")
-    if len(settings.mobile_token_secret) < 32:
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Mobile authentication is not configured")
+    try:
+        require_mobile_token_secret()
+    except RuntimeError as exc:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc))
     if not re.fullmatch(r"[A-Za-z0-9_-]{43,128}", code_challenge):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Invalid PKCE code challenge")
     if not re.fullmatch(r"[A-Za-z0-9_-]{43,128}", state):
