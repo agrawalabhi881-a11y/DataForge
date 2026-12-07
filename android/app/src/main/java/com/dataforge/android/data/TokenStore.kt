@@ -70,8 +70,8 @@ object TokenStore {
         preferences().edit().putString(VALUE, Base64.encodeToString(combined, Base64.NO_WRAP)).apply()
     }
 
-    @Synchronized fun accessToken(): String? = readPayload().optString("access_token").ifBlank { null }
-    @Synchronized fun refreshToken(): String? = readPayload().optString("refresh_token").ifBlank { null }
+    @Synchronized fun accessToken(): String? = readPayload().optString("access_token").takeIf { it.isNotBlank() }
+    @Synchronized fun refreshToken(): String? = readPayload().optString("refresh_token").takeIf { it.isNotBlank() }
 
     @Synchronized
     fun saveTokens(accessToken: String, refreshToken: String) {
