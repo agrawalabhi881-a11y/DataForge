@@ -1,4 +1,4 @@
-import logging
+from datetime import datetime, timezone
 
 from authlib.integrations.starlette_client import OAuth
 from fastapi import Depends, HTTPException, Request, status
@@ -37,6 +37,7 @@ def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
             mobile_session is None
             or mobile_session.user_id != claims["sub"]
             or mobile_session.revoked_at is not None
+            or mobile_session.expires_at <= datetime.now(timezone.utc)
         ):
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Mobile session is no longer active")
         user = db.get(User, claims["sub"])
