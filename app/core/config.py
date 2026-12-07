@@ -23,13 +23,17 @@ class Settings(BaseSettings):
     pg_port: int = 5432
     pg_database: str
 
-    # Login / sessions
+    # Web login / sessions
     session_secret_key: str
     google_client_id: str = ""
     google_client_secret: str = ""
     google_redirect_uri: str = "http://localhost:5000/api/v1/auth/google/callback"
-    # Override only when the frontend callback route differs from /auth/callback.
     post_login_redirect: str = ""
+
+    # Mobile OAuth handoff. Keep the token signing secret separate from the
+    # browser session secret and configure it before enabling mobile login.
+    mobile_token_secret: str = ""
+    mobile_redirect_uri: str = "dataforge://auth/callback"
 
     model_config = SettingsConfigDict(
         env_file=ROOT_ENV_FILE,
