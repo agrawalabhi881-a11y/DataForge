@@ -6,6 +6,9 @@ import retrofit2.http.*
 interface DataForgeApi {
     @GET("auth/me") suspend fun me(): User
     @POST("auth/logout") suspend fun logout(): ApiMessage
+    @POST("auth/mobile/exchange") suspend fun exchangeMobileCode(@Body body: MobileCodeExchange): MobileTokenResponse
+    @POST("auth/mobile/refresh") suspend fun refreshMobileToken(@Body body: MobileRefreshRequest): MobileTokenResponse
+    @POST("auth/mobile/logout") suspend fun logoutMobile(@Body body: MobileLogoutRequest): ApiMessage
     @GET("dashboard/stats") suspend fun dashboardStats(): DashboardStats
 
     @GET("projects") suspend fun projects(
