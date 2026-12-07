@@ -45,12 +45,13 @@ private val forgeMuted = Color(0xFF6B6D66)
 @Composable
 fun WebParityScreen(repository: DataForgeRepository, user: User, onSignOut: suspend () -> Unit) {
     var page by remember { mutableStateOf(ForgePage.DASHBOARD) }
-    var drawer by remember { mutableStateOf(false) }
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
     var globalError by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val groups = ForgePage.entries.groupBy { it.group }
     ModalNavigationDrawer(
-        drawerState = rememberDrawerState(if (drawer) DrawerValue.Open else DrawerValue.Closed),
+        drawerState = drawerState,
         drawerContent = {
             ModalDrawerSheet(drawerContainerColor = Color(0xFF16181A), drawerContentColor = Color.White) {
                 Row(Modifier.fillMaxWidth().padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -74,7 +75,7 @@ fun WebParityScreen(repository: DataForgeRepository, user: User, onSignOut: susp
                             NavigationDrawerItem(
                                 label = { Text(entry.label) },
                                 selected = page == entry,
-                                onClick = { page = entry; drawer = false; globalError = null },
+                                onClick = { page = entry; globalError = null; scope.launch { drawerState.close() } },
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp),
                                 colors = NavigationDrawerItemDefaults.colors(
                                     selectedContainerColor = Color(0xFF292D2B),
@@ -123,7 +124,7 @@ fun WebParityScreen(repository: DataForgeRepository, user: User, onSignOut: susp
                         }
                     },
                     navigationIcon = {
-                        IconButton(onClick = { drawer = true }) {
+                        IconButton(onClick = { scope.launch { drawerState.open() } }) {
                             Icon(Icons.Default.Menu, contentDescription = "Open navigation", tint = forgeInk)
                         }
                     },
