@@ -123,6 +123,7 @@ async def google_callback(request: Request, db: Session = Depends(get_db)):
     except AccountConflictError:
         raise HTTPException(status.HTTP_409_CONFLICT, "Email belongs to a different account")
 
+    request.session.clear()
     request.session["user_id"] = user.id
 
     if mobile_oauth:
