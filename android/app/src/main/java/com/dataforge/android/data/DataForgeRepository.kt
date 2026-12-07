@@ -2,7 +2,17 @@ package com.dataforge.android.data
 
 class DataForgeRepository(private val api: DataForgeApi = ApiClient.api) {
     suspend fun currentUser() = api.me()
-    suspend fun logout() = api.logout()
+    suspend fun exchangeMobileCode(code: String, verifier: String) =
+        api.exchangeMobileCode(MobileCodeExchange(code, verifier))
+    suspend fun logout() {
+        val refreshToken = TokenStore.refreshToken()
+        try {
+            if (refreshToken != null) api.logoutMobile(MobileLogoutRequest(refreshToken))
+        } finally {
+            TokenStore.clearTokens()
+            TokenStore.clearPendingAuth()
+        }
+    }
     suspend fun dashboard() = api.dashboardStats()
 
     suspend fun projects() = api.projects()
