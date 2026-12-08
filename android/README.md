@@ -36,7 +36,7 @@ The Alembic revision `7d3f8a9c1b20` adds mobile authorization-code and session t
 
 ## Current app coverage
 
-The repository contains Android Gradle configuration, API models and Retrofit mappings, a repository layer, secure mobile authentication, and Compose screens for dashboard, projects, requests, discovery, datasets, quality/lineage display, export creation, and account. This is an initial app implementation, not yet verified as feature-complete parity with the website.
+The Android workspace is being brought into visual and functional parity with the website. The current parity branch aligns the light workspace theme, keeps the five primary destinations in bottom navigation, reserves the dark drawer for secondary management/reference/system pages, and displays pipeline stage status in a dedicated dialog. Existing API-backed screens cover dashboard, projects, requests, discovery, datasets, quality/lineage inspection, export creation/listing, and account. This is still an in-progress implementation: features without a corresponding backend endpoint are not simulated, and it must not be treated as feature-complete until all pages and actions are verified against the live API and on a physical Android device.
 
 ## Build and verification
 
