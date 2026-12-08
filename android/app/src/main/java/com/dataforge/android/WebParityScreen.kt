@@ -691,6 +691,81 @@ private fun ForgeDatasets(repository: DataForgeRepository, mode: ForgePage, onEr
 }
 
 @Composable
+private fun ForgeGlobalSearch(repository: DataForgeRepository, query: String, onError: (String) -> Unit) {
+    var projects by remember { mutableStateOf<List<Project>>(emptyList()) }
+    var requests by remember { mutableStateOf<List<DatasetRequest>>(emptyList()) }
+    var datasets by remember { mutableStateOf<List<Dataset>>(emptyList()) }
+    var sources by remember { mutableStateOf<List<DiscoverySource>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    LaunchedEffect(query) {
+        loading = true
+        try {
+            val q = query.trim()
+            if (q.isNotEmpty()) {
+                projects = repository.projects().filter { it.name.contains(q, true) || it.description.orEmpty().contains(q, true) }
+                requests = repository.requests().filter { it.requirements.contains(q, true) || it.domain.contains(q, true) || it.status.contains(q, true) }
+                datasets = repository.datasets().filter { it.name.contains(q, true) || it.domain.contains(q, true) || it.dataset_code.orEmpty().contains(q, true) }
+                sources = repository.discovery(search = q)
+            } else { projects = emptyList(); requests = emptyList(); datasets = emptyList(); sources = emptyList() }
+        } catch (e: Exception) { onError(e.message ?: "Search failed") } finally { loading = false }
+    }
+    LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
+        item { ForgePageHeader("Search", if (query.isBlank()) "Search your DataForge workspace" else "Results for “" + query + "”") }
+        if (loading) item { LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 18.dp)) }
+        item { ForgeSectionTitle("Projects · " + projects.size) }
+        if (!loading && projects.isEmpty()) item { ForgeEmpty("No matching projects.") }
+        items(projects, key = { "p-" + it.id }) { ForgeRecordCard(it.name, "Project #" + it.id, it.description ?: "No description", it.status) }
+        item { ForgeSectionTitle("Requests · " + requests.size) }
+        if (!loading && requests.isEmpty()) item { ForgeEmpty("No matching requests.") }
+        items(requests, key = { "r-" + it.id }) { ForgeRecordCard("Request #" + it.id, it.domain, it.record_count.toString() + " records", it.status) }
+        item { ForgeSectionTitle("Datasets · " + datasets.size) }
+        if (!loading && datasets.isEmpty()) item { ForgeEmpty("No matching datasets.") }
+        items(datasets, key = { "d-" + it.id }) { ForgeRecordCard(it.name, it.domain, it.record_count.toString() + " records · " + it.file_format, it.quality_status) }
+        item { ForgeSectionTitle("Discovered sources · " + sources.size) }
+        if (!loading && sources.isEmpty()) item { ForgeEmpty("No matching discovered sources.") }
+        items(sources, key = { "s-" + it.id }) { ForgeRecordCard(it.name, it.platform, it.source_url, it.license_status) }
+    }
+}
+
+@Composable
+private fun ForgeDataDictionary(repository: DataForgeRepository, onError: (String) -> Unit) {
+    var datasets by remember { mutableStateOf<List<Dataset>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    var query by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) { try { datasets = repository.datasets() } catch (e: Exception) { onError(e.message ?: "Could not load dataset schemas") } finally { loading = false } }
+    val fields = datasets.flatMap { ds -> ds.features.map { feature -> Triple(feature, ds.name, ds.domain) } }.distinctBy { it.first.lowercase() }
+        .filter { query.isBlank() || it.first.contains(query, true) || it.second.contains(query, true) || it.third.contains(query, true) }.sortedBy { it.first.lowercase() }
+    LazyColumn(contentPadding = PaddingValues(bottom = 20.dp)) {
+        item { ForgePageHeader("Data Dictionary", "Field names and schema features registered in your datasets") }
+        item { OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp), label = { Text("Search fields or datasets") }, singleLine = true) }
+        if (loading) item { LinearProgressIndicator(Modifier.fillMaxWidth().padding(16.dp)) }
+        item { ForgeSectionTitle("Registered fields · " + fields.size) }
+        if (!loading && fields.isEmpty()) item { ForgeEmpty("No feature definitions are available from the current datasets. Create or select a dataset with registered features.") }
+        items(fields, key = { it.first + "-" + it.second }) { field -> ForgeRecordCard(field.first, field.second, "Domain: " + field.third, "Schema field") }
+        item { ForgeSectionTitle("Dataset schemas · " + datasets.size) }
+        items(datasets, key = { "schema-" + it.id }) { ds -> ForgeRecordCard(ds.name, "Schema " + ds.schema_version, ds.features.joinToString().ifBlank { "No feature metadata returned" }, ds.stage) }
+    }
+}
+
+@Composable
+private fun ForgeFeedbackPage() {
+    var category by remember { mutableStateOf("Bug report") }
+    var message by remember { mutableStateOf("") }
+    Column(Modifier.fillMaxSize().padding(18.dp)) {
+        ForgePageHeader("Feedback", "Share feedback about your DataForge experience")
+        Card(colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFEFB))) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Feedback form", fontWeight = FontWeight.SemiBold)
+                listOf("Bug report", "Feature request", "Usability", "Other").forEach { option -> Row(verticalAlignment = Alignment.CenterVertically) { RadioButton(selected = category == option, onClick = { category = option }); Text(option) } }
+                OutlinedTextField(message, { message = it }, Modifier.fillMaxWidth(), label = { Text("Describe your feedback") }, minLines = 4)
+                Text("Feedback submission is not currently provided by the connected backend API. Your text is not sent or stored from this screen.", color = forgeMuted, style = MaterialTheme.typography.bodySmall)
+                Button(onClick = { message = "" }, enabled = message.isNotBlank(), colors = ButtonDefaults.buttonColors(containerColor = forgeInk)) { Text("Clear draft", color = Color.White) }
+            }
+        }
+    }
+}
+
+@Composable
 private fun ForgeInfoPage(title:String,subtitle:String,body:String){
     Column(Modifier.fillMaxSize().padding(18.dp)){
         ForgePageHeader(title,subtitle)
