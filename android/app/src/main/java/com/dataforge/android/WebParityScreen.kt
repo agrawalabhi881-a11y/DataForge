@@ -181,8 +181,10 @@ fun WebParityScreen(repository: DataForgeRepository, user: User, onSignOut: susp
                     ForgePage.REQUESTS -> ForgeRequests(repository, createOnly = false, onError = { globalError = it })
                     ForgePage.PIPELINES -> ForgePipelines(repository, onError = { globalError = it })
                     ForgePage.DISCOVERY -> ForgeDiscovery(repository, onError = { globalError = it })
-                    ForgePage.DATASETS, ForgePage.QUALITY, ForgePage.INTELLIGENCE, ForgePage.EXPORTS ->
-                        ForgeDatasets(repository, mode = page, onError = { globalError = it })
+                    ForgePage.DATASETS -> ForgeDatasets(repository, mode = page, onError = { globalError = it })
+                    ForgePage.QUALITY -> ForgeQualityReports(repository, onError = { globalError = it })
+                    ForgePage.INTELLIGENCE -> ForgeDatasetIntelligence(repository, onError = { globalError = it })
+                    ForgePage.EXPORTS -> ForgeDatasets(repository, mode = page, onError = { globalError = it })
                     ForgePage.DICTIONARY -> ForgeInfoPage("Data Dictionary", "Dataset field definitions and schema reference", "Schema details are available from each dataset's API-backed record. Select Datasets to inspect a dataset's registered features.")
                     ForgePage.ABOUT -> ForgeInfoPage("About DataForge", "AI-powered data collection and intelligent data generation", "Discover sources, validate real records, identify data gaps, and generate only the missing data with provenance tracking.")
                     ForgePage.FEEDBACK -> ForgeInfoPage("Feedback", "Help improve DataForge", "Feedback submission is not exposed by the connected backend API yet.")
@@ -739,6 +741,87 @@ private fun ForgePipelines(repository: DataForgeRepository, onError: (String) ->
                             Column(Modifier.weight(1f)) { Text((stage.stage ?: stage.name ?: "Stage " + (index + 1)).replace('_', ' '), fontWeight = FontWeight.Medium); Text(stage.status ?: "Status unavailable", color = forgeMuted, style = MaterialTheme.typography.labelSmall); stage.message?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodySmall) } }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ForgeQualityReports(repository: DataForgeRepository, onError: (String) -> Unit) {
+    var datasets by remember { mutableStateOf<List<Dataset>>(emptyList()) }
+    var reports by remember { mutableStateOf<Map<Int, QualityReport?>>(emptyMap()) }
+    var reportErrors by remember { mutableStateOf<Map<Int, String>>(emptyMap()) }
+    var loading by remember { mutableStateOf(true) }
+    var reload by remember { mutableIntStateOf(0) }
+    LaunchedEffect(reload) {
+        loading = true
+        try {
+            datasets = repository.datasets()
+            val result = datasets.map { ds -> ds.id to runCatching { repository.quality(ds.id) } }
+            reports = result.mapNotNull { (id, value) -> value.getOrNull()?.let { id to it } }.toMap()
+            reportErrors = result.mapNotNull { (id, value) -> value.exceptionOrNull()?.let { id to (it.message ?: "Report unavailable") } }.toMap()
+        } catch (e: Exception) { onError(e.message ?: "Unable to load quality reports") }
+        finally { loading = false }
+    }
+    LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
+        item { ForgePageHeader("Quality Reports", "Review quality metrics returned by the backend for each dataset") }
+        item { Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp), horizontalArrangement = Arrangement.End) { TextButton(onClick = { reload++ }) { Icon(Icons.Default.Refresh, null); Text("Refresh") } } }
+        if (loading) item { LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 18.dp)) }
+        if (!loading && datasets.isEmpty()) item { ForgeEmpty("No datasets available for quality reporting.") }
+        items(datasets, key = { it.id }) { ds ->
+            val report = reports[ds.id]
+            val unavailable = reportErrors[ds.id]
+            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFEFB)), border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE5E2DA))) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) { Column(Modifier.weight(1f)) { Text(ds.name, fontWeight = FontWeight.SemiBold); Text("Dataset #" + ds.id + " · " + ds.quality_status, color = forgeMuted, style = MaterialTheme.typography.labelSmall) }; Text(if (report == null) "Unavailable" else "Report available", color = if (report == null) Color(0xFFB45A36) else Color(0xFF0F805C), style = MaterialTheme.typography.labelSmall) }
+                    if (report != null) {
+                        listOf("Completeness" to report.completeness_score, "Validity" to report.validity_score, "Uniqueness" to report.uniqueness_score, "Consistency" to report.consistency_score).forEach { metric ->
+                            Row(verticalAlignment = Alignment.CenterVertically) { Text(metric.first, Modifier.width(110.dp), style = MaterialTheme.typography.bodySmall, color = forgeMuted); val score = metric.second; Text(if (score == null) "Not reported" else "" + (score * 100).toInt() + "%", style = MaterialTheme.typography.labelMedium) }
+                            LinearProgressIndicator(progress = { (metric.second ?: 0.0).toFloat().coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().height(5.dp), color = Color(0xFF0F9D6B), trackColor = Color(0xFFECEAE3))
+                        }
+                        Text("Warnings: " + report.warnings.size, color = forgeMuted, style = MaterialTheme.typography.labelSmall)
+                        Text("Source: backend quality report", color = forgeMuted, style = MaterialTheme.typography.labelSmall)
+                    } else Text(unavailable ?: "No quality report has been generated for this dataset yet.", color = forgeMuted, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ForgeDatasetIntelligence(repository: DataForgeRepository, onError: (String) -> Unit) {
+    var datasets by remember { mutableStateOf<List<Dataset>>(emptyList()) }
+    var selectedId by remember { mutableStateOf<Int?>(null) }
+    var leftId by remember { mutableStateOf<Int?>(null) }
+    var rightId by remember { mutableStateOf<Int?>(null) }
+    var profile by remember { mutableStateOf<Map<String, Any?>?>(null) }
+    var comparison by remember { mutableStateOf<Map<String, Any?>?>(null) }
+    var loading by remember { mutableStateOf(true) }
+    var busy by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { try { datasets = repository.datasets(); selectedId = datasets.firstOrNull()?.id; leftId = datasets.firstOrNull()?.id; rightId = datasets.getOrNull(1)?.id } catch (e: Exception) { onError(e.message ?: "Unable to load datasets") } finally { loading = false } }
+    LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
+        item { ForgePageHeader("Dataset Intelligence", "Profile actual stored records and compare dataset versions") }
+        if (loading) item { LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 18.dp)) }
+        item {
+            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFEFB))) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Dataset profiler and validation", fontWeight = FontWeight.SemiBold)
+                    datasets.forEach { ds -> Row(verticalAlignment = Alignment.CenterVertically) { RadioButton(selectedId == ds.id, { selectedId = ds.id; profile = null }); Text(ds.name) } }
+                    Button(enabled = selectedId != null && !busy, onClick = { busy = true; profile = null; kotlinx.coroutines.MainScope().launch { try { profile = repository.profile(selectedId!!) } catch (e: Exception) { onError(e.message ?: "Profiling failed") } finally { busy = false } } }, colors = ButtonDefaults.buttonColors(containerColor = forgeInk)) { Text(if (busy) "Analyzing…" else "Analyze dataset", color = Color.White) }
+                    profile?.let { result -> result.forEach { (key, value) -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text(key.replace('_', ' '), color = forgeMuted, style = MaterialTheme.typography.bodySmall); Text(value?.toString() ?: "—", style = MaterialTheme.typography.bodySmall) } } }
+                }
+            }
+        }
+        item {
+            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFEFB))) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Compare datasets", fontWeight = FontWeight.SemiBold)
+                    Text("Choose two different datasets to compare their actual stored records.", color = forgeMuted, style = MaterialTheme.typography.bodySmall)
+                    datasets.forEach { ds -> Row(verticalAlignment = Alignment.CenterVertically) { RadioButton(leftId == ds.id, { leftId = ds.id; comparison = null }); Text("A · " + ds.name) } }
+                    datasets.forEach { ds -> Row(verticalAlignment = Alignment.CenterVertically) { RadioButton(rightId == ds.id, { rightId = ds.id; comparison = null }); Text("B · " + ds.name) } }
+                    Button(enabled = leftId != null && rightId != null && leftId != rightId && !busy, onClick = { busy = true; comparison = null; kotlinx.coroutines.MainScope().launch { try { comparison = repository.compare(leftId!!, rightId!!) } catch (e: Exception) { onError(e.message ?: "Comparison failed") } finally { busy = false } } }, colors = ButtonDefaults.buttonColors(containerColor = forgeInk)) { Text("Compare datasets", color = Color.White) }
+                    comparison?.let { result -> result.forEach { (key, value) -> Column { Text(key.replace('_', ' '), fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodySmall); Text(value?.toString() ?: "—", color = forgeMuted, style = MaterialTheme.typography.bodySmall) } } }
                 }
             }
         }
