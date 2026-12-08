@@ -11,6 +11,7 @@ from app.schemas.dataset import (
     DatasetOut, ExportCreate, ExportOut, LineageOut, QualityReportOut,
 )
 from app.services import dataset_service
+from app.core.storage import resolve_storage_path
 
 router = APIRouter(prefix="/datasets", tags=["Datasets"])
 exports_router = APIRouter(prefix="/exports", tags=["Exports"])
@@ -126,7 +127,7 @@ def download_export(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Export not found")
     if export.status != "completed" or not export.export_location:
         raise HTTPException(status.HTTP_409_CONFLICT, "Export is not ready for download")
-    path = Path(export.export_location)
+    path = resolve_storage_path(export.export_location)
     if not path.is_file():
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Export file is missing")
     return FileResponse(

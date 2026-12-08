@@ -13,6 +13,7 @@ from app.core.security import get_current_user
 from app.database.session import get_db
 from app.models.user import User
 from app.services.dataset_service import get_owned_dataset
+from app.core.storage import resolve_storage_path
 
 router = APIRouter(prefix="/analytics", tags=["Dataset Intelligence"])
 MAX_PROFILE_BYTES = 100 * 1024 * 1024
@@ -22,7 +23,7 @@ MAX_PROFILE_ROWS = 200_000
 def _dataset_frame(dataset):
     if not dataset.storage_uri:
         raise HTTPException(status.HTTP_409_CONFLICT, "Dataset has no persisted artifact.")
-    path = Path(dataset.storage_uri)
+    path = resolve_storage_path(dataset.storage_uri)
     if not path.is_file():
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Dataset artifact is missing.")
     if path.stat().st_size > MAX_PROFILE_BYTES:

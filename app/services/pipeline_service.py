@@ -16,6 +16,7 @@ from app.models.job import AcquisitionJob, GenerationJob
 from app.models.lineage import DatasetLineage
 from app.models.pipeline_stage import PipelineStage
 from app.models.quality_report import QualityReport
+from app.core.storage import storage_root
 from app.schemas.strategy import Requirements, SourceEligibility
 from app.services import module_integrations
 from app.services.synthetic_generation import generate_synthetic_records
@@ -103,7 +104,7 @@ def _score(report: dict, metric: str):
 def _write_dataset(frame, dataset_code: str, output_format: str) -> str | None:
     if frame is None or frame.empty:
         return None
-    root = Path("storage") / "processed"
+    root = storage_root() / "processed"
     root.mkdir(parents=True, exist_ok=True)
     path = root / f"{dataset_code}.{output_format}"
     if output_format == "csv":
