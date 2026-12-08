@@ -210,49 +210,189 @@ private fun ForgeMetric(label: String, value: String, modifier: Modifier = Modif
 }
 
 @Composable
-private fun ForgeDashboard(repository: DataForgeRepository, onError: (String) -> Unit) {
+private fun ForgeDashboard(repository: DataForgeRepository, user: User, onError: (String) -> Unit) {
     var stats by remember { mutableStateOf<DashboardStats?>(null) }
     var projects by remember { mutableStateOf<List<Project>>(emptyList()) }
     var requests by remember { mutableStateOf<List<DatasetRequest>>(emptyList()) }
     var datasets by remember { mutableStateOf<List<Dataset>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
-    LaunchedEffect(Unit) {
+    var reloadKey by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(reloadKey) {
+        loading = true
         try {
             stats = repository.dashboard()
             projects = repository.projects()
             requests = repository.requests()
             datasets = repository.datasets()
-        } catch(e: Exception) { onError(e.message ?: "Dashboard could not load") }
-        finally { loading = false }
+        } catch (e: Exception) {
+            onError(e.message ?: "Dashboard could not load")
+        } finally {
+            loading = false
+        }
     }
-    LazyColumn(contentPadding = PaddingValues(bottom = 20.dp)) {
-        item { ForgePageHeader("Workspace overview", "Live activity and dataset operations") }
-        if (loading) item { LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 18.dp), color = Color(0xFF0F9D6B)) }
+
+    val totalDatasets = stats?.datasets?.values?.sum() ?: 0
+    val processingRequests = stats?.requests?.get("processing") ?: 0
+    val requestStates = listOf("pending", "processing", "completed", "failed", "cancelled")
+    val sourceStates = listOf("real", "synthetic", "mixed")
+    val maxRequestCount = (requestStates.maxOfOrNull { stats?.requests?.get(it) ?: 0 } ?: 0).coerceAtLeast(1)
+    val maxSourceCount = (sourceStates.maxOfOrNull { stats?.datasets?.get(it) ?: 0 } ?: 0).coerceAtLeast(1)
+
+    LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
+        item {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 16.dp)) {
+                Text("Dashboard", style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold, color = forgeInk)
+                Text(
+                    (user.name.takeIf { it.isNotBlank() }?.let { "$it · " } ?: "") +
+                        "Your DataForge workspace overview.",
+                    style = MaterialTheme.typography.bodySmall, color = forgeMuted
+                )
+            }
+        }
+        if (loading) item {
+            LinearProgressIndicator(
+                Modifier.fillMaxWidth().padding(horizontal = 18.dp),
+                color = Color(0xFF0F9D6B)
+            )
+        }
+        if (!loading && stats == null) item {
+            Card(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFEFB)),
+                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE5E2DA))
+            ) {
+                Column(Modifier.padding(16.dp)) {
+                    Text("Could not load the dashboard.", color = forgeInk)
+                    TextButton(onClick = { reloadKey++ }) { Text("Retry") }
+                }
+            }
+        }
         stats?.let { s ->
             item {
                 Column(Modifier.padding(horizontal = 16.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        ForgeMetric("Projects", s.projects.values.sum().toString(), Modifier.weight(1f))
-                        ForgeMetric("Requests", s.requests.values.sum().toString(), Modifier.weight(1f))
+                        ForgeMetric("Total datasets", totalDatasets.toString(), Modifier.weight(1f))
+                        ForgeMetric("Processing requests", processingRequests.toString(), Modifier.weight(1f))
                     }
                     Spacer(Modifier.height(10.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        ForgeMetric("Datasets", s.datasets.values.sum().toString(), Modifier.weight(1f))
+                        ForgeMetric("Dataset records", "%,d".format(s.total_dataset_records), Modifier.weight(1f))
                         ForgeMetric("Exports", s.exports.toString(), Modifier.weight(1f))
                     }
-                    Spacer(Modifier.height(10.dp))
-                    ForgeMetric("Total dataset records", "%,d".format(s.total_dataset_records), Modifier.fillMaxWidth())
+                }
+            }
+            item { ForgeSectionTitle("Dataset sources") }
+            item {
+                Card(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFEFB)),
+                    shape = RoundedCornerShape(12.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE5E2DA))
+                ) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        sourceStates.forEachIndexed { index, source ->
+                            val count = s.datasets[source] ?: 0
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(source.replaceFirstChar { it.uppercase() }, Modifier.width(88.dp),
+                                    style = MaterialTheme.typography.bodySmall, color = forgeMuted)
+                                Box(Modifier.weight(1f).height(9.dp)
+                                    .background(Color(0xFFF0EEE8), RoundedCornerShape(8.dp))) {
+                                    Box(Modifier.fillMaxWidth(count.toFloat() / maxSourceCount)
+                                        .fillMaxHeight()
+                                        .background(
+                                            when (index) {
+                                                0 -> forgeInk
+                                                1 -> forgeLime
+                                                else -> Color(0xFF0F9D6B)
+                                            }, RoundedCornerShape(8.dp)
+                                        ))
+                                }
+                                Text(count.toString(), Modifier.width(32.dp),
+                                    style = MaterialTheme.typography.labelMedium, color = forgeInk,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.End)
+                            }
+                        }
+                        if (totalDatasets == 0) Text("No datasets available yet.",
+                            color = forgeMuted, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+            item { ForgeSectionTitle("Request statuses") }
+            item {
+                Card(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFEFB)),
+                    shape = RoundedCornerShape(12.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE5E2DA))
+                ) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
+                        requestStates.forEach { state ->
+                            val count = s.requests[state] ?: 0
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(state.replaceFirstChar { it.uppercase() }, Modifier.width(100.dp),
+                                    style = MaterialTheme.typography.bodySmall, color = forgeMuted)
+                                Box(Modifier.weight(1f).height(9.dp)
+                                    .background(Color(0xFFF0EEE8), RoundedCornerShape(8.dp))) {
+                                    Box(Modifier.fillMaxWidth(count.toFloat() / maxRequestCount)
+                                        .fillMaxHeight()
+                                        .background(
+                                            when (state) {
+                                                "completed" -> Color(0xFF0F9D6B)
+                                                "failed" -> Color(0xFFCF5B4B)
+                                                "processing" -> forgeLime
+                                                else -> forgeInk
+                                            }, RoundedCornerShape(8.dp)
+                                        ))
+                                }
+                                Text(count.toString(), Modifier.width(32.dp),
+                                    style = MaterialTheme.typography.labelMedium, color = forgeInk,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.End)
+                            }
+                        }
+                        if (requests.isEmpty() && requestStates.all { (s.requests[it] ?: 0) == 0 }) {
+                            Text("No requests available yet.", color = forgeMuted,
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
                 }
             }
         }
         item { ForgeSectionTitle("Recent requests") }
-        if (requests.isEmpty() && !loading) item { ForgeEmpty("No requests yet") }
-        items(requests.take(4), key = { it.id }) { req -> ForgeRecordCard("Request #${req.id}", req.domain, "${req.record_count} records", req.status) }
+        if (requests.isEmpty() && !loading) item { ForgeEmpty("No requests created yet.") }
+        items(requests.take(4), key = { it.id }) { req ->
+            ForgeRecordCard(
+                "Request #${req.id} · ${req.domain}",
+                "${req.record_count.toString().replace(Regex("(\\\\d)(?=(\\\\d{3})+$)"), "$1,")} records",
+                req.created_at.take(10), req.status
+            )
+        }
+        item { ForgeSectionTitle("Recent projects") }
+        if (projects.isEmpty() && !loading) item { ForgeEmpty("No projects created yet.") }
+        items(projects.take(4), key = { it.id }) { project ->
+            ForgeRecordCard(
+                project.name,
+                project.description ?: "No description",
+                "Created ${project.created_at.take(10)}", project.status
+            )
+        }
         item { ForgeSectionTitle("Recent datasets") }
-        if (datasets.isEmpty() && !loading) item { ForgeEmpty("No datasets generated yet") }
-        items(datasets.take(4), key = { it.id }) { ds -> ForgeRecordCard(ds.name, ds.domain, "${ds.record_count} records • ${ds.file_format.uppercase()}", ds.quality_status) }
-        item { ForgeSectionTitle("Projects") }
-        items(projects.take(3), key = { it.id }) { p -> ForgeRecordCard(p.name, p.description ?: "Workspace", "Created ${p.created_at.take(10)}", p.status) }
+        if (datasets.isEmpty() && !loading) item { ForgeEmpty("No datasets generated yet.") }
+        items(datasets.take(4), key = { it.id }) { dataset ->
+            ForgeRecordCard(
+                dataset.name,
+                "${dataset.domain} · ${dataset.record_count} records · ${dataset.file_format.uppercase()}",
+                "${dataset.source_type.replaceFirstChar { it.uppercase() }} source",
+                dataset.quality_status
+            )
+        }
+        item {
+            TextButton(
+                onClick = { reloadKey++ },
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+            ) { Icon(Icons.Default.Refresh, contentDescription = null); Spacer(Modifier.width(6.dp)); Text("Refresh dashboard") }
+        }
     }
 }
 
