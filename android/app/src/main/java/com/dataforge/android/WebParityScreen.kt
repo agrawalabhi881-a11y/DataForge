@@ -34,6 +34,7 @@ import kotlinx.coroutines.launch
 private enum class ForgePage(val label: String, val group: String) {
     DASHBOARD("Dashboard", "Overview"),
     PROJECTS("Projects", "Workspace"),
+    PROJECT_DETAIL("Project workspace", "Workspace"),
     CREATE("Create Dataset", "Workspace"),
     DISCOVERY("Data Discovery", "Workspace"),
     PIPELINES("Pipelines", "Workspace"),
@@ -61,6 +62,7 @@ fun WebParityScreen(repository: DataForgeRepository, user: User, onSignOut: susp
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     var globalError by remember { mutableStateOf<String?>(null) }
+    var selectedProjectId by remember { mutableStateOf<Int?>(null) }
     // The website keeps the five primary workspace destinations in bottom navigation.
     // Its drawer is reserved for secondary management, reference, and system pages.
     val groups = ForgePage.entries.groupBy { it.group }
@@ -99,7 +101,7 @@ fun WebParityScreen(repository: DataForgeRepository, user: User, onSignOut: susp
                                 icon = {
                                     Icon(when(entry) {
                                         ForgePage.DASHBOARD -> Icons.Default.Dashboard
-                                        ForgePage.PROJECTS -> Icons.Default.Folder
+                                        ForgePage.PROJECTS, ForgePage.PROJECT_DETAIL -> Icons.Default.Folder
                                         ForgePage.CREATE -> Icons.Default.AddBox
                                         ForgePage.DISCOVERY -> Icons.Default.Search
                                         ForgePage.PIPELINES -> Icons.Default.AccountTree
@@ -182,8 +184,11 @@ fun WebParityScreen(repository: DataForgeRepository, user: User, onSignOut: susp
                 }
                 when(page) {
                     ForgePage.DASHBOARD -> ForgeDashboard(repository, user, onError = { globalError = it })
-                    ForgePage.PROJECTS -> ForgeProjects(repository, onError = { globalError = it })
-                    ForgePage.CREATE -> ForgeRequests(repository, createOnly = true, onError = { globalError = it })
+                    ForgePage.PROJECTS -> ForgeProjects(repository, onOpenProject = { selectedProjectId = it.id; page = ForgePage.PROJECT_DETAIL }, onError = { globalError = it })
+                    ForgePage.PROJECT_DETAIL -> selectedProjectId?.let { id ->
+                        ForgeProjectDetails(repository, id, onBack = { page = ForgePage.PROJECTS }, onCreateDataset = { selectedProjectId = id; page = ForgePage.CREATE }, onError = { globalError = it })
+                    } ?: ForgeProjects(repository, onOpenProject = { selectedProjectId = it.id; page = ForgePage.PROJECT_DETAIL }, onError = { globalError = it })
+                    ForgePage.CREATE -> ForgeCreateDataset(repository, initialProjectId = selectedProjectId, onCreated = { page = ForgePage.REQUESTS }, onError = { globalError = it })
                     ForgePage.REQUESTS -> ForgeRequests(repository, createOnly = false, onError = { globalError = it })
                     ForgePage.PIPELINES -> ForgePipelines(repository, onError = { globalError = it })
                     ForgePage.DISCOVERY -> ForgeDiscovery(repository, onError = { globalError = it })
@@ -462,76 +467,336 @@ private fun ForgeRecordCard(title: String, subtitle: String, detail: String, sta
 }
 
 @Composable
-private fun ForgeProjects(repository: DataForgeRepository, onError: (String) -> Unit) {
+private fun ForgeProjects(
+    repository: DataForgeRepository,
+    onOpenProject: (Project) -> Unit,
+    onError: (String) -> Unit
+) {
     val scope = rememberCoroutineScope()
     var projects by remember { mutableStateOf<List<Project>>(emptyList()) }
+    var search by remember { mutableStateOf("") }
+    var showCreate by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf("") }
-    var desc by remember { mutableStateOf("") }
+    var description by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(true) }
+    var saving by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf<Int?>(null) }
     var confirmDelete by remember { mutableStateOf<Project?>(null) }
-    var selectedProject by remember { mutableStateOf<Project?>(null) }
-    var projectWorkspace by remember { mutableStateOf<String?>(null) }
-    suspend fun load() { loading = true; try { projects = repository.projects() } catch(e: Exception) { onError(e.message ?: "Project load failed") }; loading = false }
+    suspend fun load() {
+        loading = true
+        try { projects = repository.projects() }
+        catch (e: Exception) { onError(e.message ?: "Unable to load projects") }
+        finally { loading = false }
+    }
     LaunchedEffect(Unit) { load() }
-    LazyColumn(contentPadding = PaddingValues(bottom = 20.dp)) {
-        item { ForgePageHeader("Projects", "Organize datasets and pipeline workspaces") }
+    val visible = projects.filter {
+        search.isBlank() || (it.name + " " + it.description.orEmpty() + " " + it.status).contains(search.trim(), true)
+    }
+    LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
+        item { ForgePageHeader("Projects", "Organize dataset creation workspaces and track their outputs") }
         item {
-            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFEFB))) {
-                Column(Modifier.padding(14.dp)) {
-                    Text("Create a project", fontWeight = FontWeight.SemiBold)
-                    OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Project name") }, singleLine = true)
-                    OutlinedTextField(desc, { desc = it }, Modifier.fillMaxWidth(), label = { Text("Description (optional)") })
-                    Button(enabled = name.isNotBlank(), onClick = { scope.launch { try { repository.createProject(name.trim(), desc.trim()); name=""; desc=""; load() } catch(e: Exception) { onError(e.message ?: "Create failed") } } },
-                        colors = ButtonDefaults.buttonColors(containerColor = forgeInk)) { Text("Create project", color = Color.White) }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.End) {
+                Button(onClick = { showCreate = true }, colors = ButtonDefaults.buttonColors(containerColor = forgeInk), shape = RoundedCornerShape(9.dp)) {
+                    Icon(Icons.Default.Add, null, tint = Color.White); Spacer(Modifier.width(6.dp)); Text("New project", color = Color.White)
                 }
             }
         }
+        item {
+            OutlinedTextField(search, { search = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                placeholder = { Text("Search projects by name, description, or status") },
+                leadingIcon = { Icon(Icons.Default.Search, null) }, singleLine = true)
+            Text(if (loading) "Loading projects…" else "${visible.size} of ${projects.size} projects",
+                Modifier.padding(horizontal = 18.dp), color = forgeMuted, style = MaterialTheme.typography.labelSmall)
+        }
         if (loading) item { LinearProgressIndicator(Modifier.fillMaxWidth().padding(16.dp)) }
-        items(projects, key = { it.id }) { p ->
-            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp).clickable { selectedProject = p }, colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFEFB))) {
-                Column(Modifier.padding(14.dp)) {
-                    Text(p.name, fontWeight = FontWeight.SemiBold)
-                    Text(p.description ?: "No description", color = forgeMuted, style = MaterialTheme.typography.bodySmall)
-                    Text("Project #${p.id} • ${p.status}", style = MaterialTheme.typography.labelSmall, color = forgeMuted)
-                    Row {
-                        TextButton(onClick = { scope.launch { try { repository.updateProject(p.id,p.name,p.description,if(p.status=="active") "archived" else "active"); load() } catch(e:Exception){onError(e.message ?: "Update failed")} } }) { Text(if(p.status=="active") "Archive" else "Activate") }
-                        TextButton(onClick = { confirmDelete = p }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+        if (!loading && visible.isEmpty()) item {
+            ForgeEmpty(if (projects.isEmpty()) "No projects yet. Create your first DataForge project." else "No matching projects. Try another search.")
+        }
+        items(visible, key = { it.id }) { p ->
+            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 7.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFEFB)),
+                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE5E2DA)),
+                shape = RoundedCornerShape(14.dp)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(42.dp).background(Color(0xFFF1F0EA), RoundedCornerShape(10.dp)), Alignment.Center) {
+                            Icon(Icons.Default.Folder, null, tint = forgeMuted, modifier = Modifier.size(22.dp))
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(p.name, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)
+                            Text("Project #${p.id}", color = forgeMuted, style = MaterialTheme.typography.labelSmall)
+                        }
+                        Surface(color = if (p.status == "active") Color(0xFFEAF5D8) else Color(0xFFF0EEE8), shape = RoundedCornerShape(30.dp)) {
+                            Text(p.status.replaceFirstChar { it.uppercase() }, Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                color = forgeInk, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                    Text(p.description?.takeIf { it.isNotBlank() } ?: "No description provided.",
+                        color = forgeMuted, style = MaterialTheme.typography.bodySmall, maxLines = 3)
+                    HorizontalDivider(color = Color(0xFFE7E5DF))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Created " + p.created_at.take(10), color = forgeMuted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { confirmDelete = p }, enabled = deleting == null) {
+                            Icon(Icons.Default.DeleteOutline, null, tint = Color(0xFFB5473C)); Text("Delete", color = Color(0xFFB5473C))
+                        }
+                        Button(onClick = { onOpenProject(p) }, colors = ButtonDefaults.buttonColors(containerColor = forgeInk), shape = RoundedCornerShape(8.dp)) {
+                            Text("Open workspace", color = Color.White)
+                            Spacer(Modifier.width(4.dp)); Icon(Icons.Default.ArrowForward, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                        }
                     }
                 }
             }
         }
     }
-    selectedProject?.let { p ->
-        LaunchedEffect(p.id) {
-            projectWorkspace = try {
-                val full = repository.projects().firstOrNull { it.id == p.id } ?: p
-                val projectRequests = repository.requests(projectId = p.id)
-                val projectDatasets = repository.datasets(projectId = p.id)
-                buildString {
-                    appendLine(full.name)
-                    appendLine(full.description ?: "No description")
-                    appendLine("Project #${full.id} • ${full.status}")
-                    appendLine()
-                    appendLine("Requests (${projectRequests.size})")
-                    projectRequests.forEach { appendLine("• Request #${it.id} — ${it.status} — ${it.record_count} records") }
-                    appendLine()
-                    appendLine("Datasets (${projectDatasets.size})")
-                    projectDatasets.forEach { appendLine("• ${it.name} — ${it.record_count} records — ${it.quality_status}") }
+    if (showCreate) {
+        AlertDialog(onDismissRequest = { if (!saving) showCreate = false },
+            title = { Text("Create project") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(name, { name = it.take(150) }, label = { Text("Project name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(description, { description = it.take(2000) }, label = { Text("Project description (optional)") }, minLines = 3, modifier = Modifier.fillMaxWidth())
                 }
-            } catch (e: Exception) { "Could not load this workspace: ${e.message ?: "API error"}" }
-        }
-        AlertDialog(
-            onDismissRequest = { selectedProject = null; projectWorkspace = null },
-            title = { Text("Project workspace") },
-            text = { Text(projectWorkspace ?: "Loading project details…") },
-            confirmButton = { TextButton(onClick = { selectedProject = null; projectWorkspace = null }) { Text("Close") } }
-        )
+            },
+            confirmButton = { TextButton(enabled = name.isNotBlank() && !saving, onClick = {
+                scope.launch { saving = true; try { repository.createProject(name.trim(), description.trim().ifBlank { null }); name = ""; description = ""; showCreate = false; load() }
+                catch (e: Exception) { onError(e.message ?: "Project creation failed") } finally { saving = false } }
+            }) { Text(if (saving) "Creating…" else "Create project") } },
+            dismissButton = { TextButton(enabled = !saving, onClick = { showCreate = false }) { Text("Cancel") } })
     }
     confirmDelete?.let { p ->
         AlertDialog(onDismissRequest = { confirmDelete = null }, title = { Text("Delete project?") },
-            text = { Text("Delete ${p.name} and its associated workspace data? This cannot be undone.") },
-            confirmButton = { TextButton(onClick = { scope.launch { try { repository.deleteProject(p.id); confirmDelete=null; load() } catch(e:Exception){onError(e.message ?: "Delete failed"); confirmDelete=null} } }) { Text("Delete") } },
+            text = { Text("Delete \"${p.name}\" and all datasets, requests, and reports inside it? This cannot be undone.") },
+            confirmButton = { TextButton(onClick = {
+                scope.launch { deleting = p.id; try { repository.deleteProject(p.id); projects = projects.filterNot { it.id == p.id }; confirmDelete = null }
+                catch (e: Exception) { onError(e.message ?: "Project deletion failed"); confirmDelete = null }
+                finally { deleting = null } }
+            }) { Text("Delete", color = Color(0xFFB5473C)) } },
             dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("Cancel") } })
+    }
+}
+
+@Composable
+private fun ForgeProjectDetails(
+    repository: DataForgeRepository,
+    projectId: Int,
+    onBack: () -> Unit,
+    onCreateDataset: () -> Unit,
+    onError: (String) -> Unit
+) {
+    var project by remember { mutableStateOf<Project?>(null) }
+    var datasets by remember { mutableStateOf<List<Dataset>>(emptyList()) }
+    var requests by remember { mutableStateOf<List<DatasetRequest>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    var refresh by remember { mutableIntStateOf(0) }
+    LaunchedEffect(projectId, refresh) {
+        loading = true
+        try {
+            val p = repository.project(projectId)
+            val ds = repository.datasets(projectId = projectId)
+            val rs = repository.requests(projectId = projectId)
+            project = p; datasets = ds; requests = rs
+        } catch (e: Exception) { onError(e.message ?: "Unable to load this project workspace") }
+        finally { loading = false }
+    }
+    val p = project
+    LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
+        item {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null); Text("Projects") }
+                Spacer(Modifier.weight(1f))
+                IconButton(onClick = { refresh++ }) { Icon(Icons.Default.Refresh, "Refresh project") }
+            }
+        }
+        item { ForgePageHeader(p?.name ?: "Project workspace", p?.description?.takeIf { it.isNotBlank() } ?: "Project workspace and generated data overview") }
+        item {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.End) {
+                Button(onClick = onCreateDataset, colors = ButtonDefaults.buttonColors(containerColor = forgeInk)) {
+                    Icon(Icons.Default.Add, null, tint = Color.White); Spacer(Modifier.width(6.dp)); Text("New dataset request", color = Color.White)
+                }
+            }
+        }
+        if (loading) item { LinearProgressIndicator(Modifier.fillMaxWidth().padding(16.dp)) }
+        if (p != null) {
+            item {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ForgeProjectMetric("Project status", p.status, Modifier.weight(1f))
+                    ForgeProjectMetric("Datasets", datasets.size.toString(), Modifier.weight(1f))
+                    ForgeProjectMetric("Requests", requests.size.toString(), Modifier.weight(1f))
+                }
+            }
+            item { ForgeSectionTitle("Datasets · ${datasets.size}") }
+            if (!loading && datasets.isEmpty()) item { ForgeEmpty("No datasets have been created in this project yet.") }
+            items(datasets, key = { "pd-${it.id}" }) { ds ->
+                Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFEFB)), border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE5E2DA))) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) { Text(ds.name, Modifier.weight(1f), fontWeight = FontWeight.SemiBold); Text(ds.quality_status, color = forgeMuted, style = MaterialTheme.typography.labelSmall) }
+                        Text("${ds.dataset_code ?: "Dataset #${ds.id}"} · ${ds.domain} · ${ds.record_count.toString().reversed().chunked(3).joinToString(",").reversed()} records", color = forgeMuted, style = MaterialTheme.typography.bodySmall)
+                        Text("${ds.file_format.uppercase()} · ${ds.source_type} · ${ds.stage}", color = forgeMuted, style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+            item { ForgeSectionTitle("Dataset requests · ${requests.size}") }
+            if (!loading && requests.isEmpty()) item { ForgeEmpty("No dataset requests have been submitted in this project yet.") }
+            items(requests, key = { "pr-${it.id}" }) { req ->
+                Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFEFB)), border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE5E2DA))) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) { Text("Request #${req.id}", Modifier.weight(1f), fontWeight = FontWeight.SemiBold); Text(req.status, color = forgeMuted, style = MaterialTheme.typography.labelSmall) }
+                        Text(req.requirements, maxLines = 3, color = forgeMuted, style = MaterialTheme.typography.bodySmall)
+                        Text("${req.domain} · ${req.record_count} records · ${req.output_format.uppercase()}", color = forgeMuted, style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+        } else if (!loading) item { ForgeEmpty("Project details are unavailable.") }
+    }
+}
+
+@Composable
+private fun ForgeProjectMetric(label: String, value: String, modifier: Modifier = Modifier) {
+    Card(modifier, colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFEFB)), border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE5E2DA))) {
+        Column(Modifier.padding(12.dp)) { Text(label, color = forgeMuted, style = MaterialTheme.typography.labelSmall); Text(value, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge) }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ForgeCreateDataset(
+    repository: DataForgeRepository,
+    initialProjectId: Int?,
+    onCreated: () -> Unit,
+    onError: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("dataforge_workspace_preferences", android.content.Context.MODE_PRIVATE) }
+    val scope = rememberCoroutineScope()
+    var projects by remember { mutableStateOf<List<Project>>(emptyList()) }
+    var projectId by remember { mutableStateOf(initialProjectId) }
+    var projectMenu by remember { mutableStateOf(false) }
+    var domain by remember { mutableStateOf("phishing") }
+    var count by remember { mutableStateOf("50000") }
+    var requirements by remember { mutableStateOf("") }
+    var strategy by remember { mutableStateOf(prefs.getString("default_strategy", "adaptive") ?: "adaptive") }
+    var format by remember { mutableStateOf(prefs.getString("default_format", "csv") ?: "csv") }
+    var created by remember { mutableStateOf<DatasetRequest?>(null) }
+    var confirmRun by remember { mutableStateOf(false) }
+    var loading by remember { mutableStateOf(true) }
+    var saving by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+        try { projects = repository.projects().filter { it.status == "active" } }
+        catch (e: Exception) { error = e.message ?: "Unable to load projects" }
+        finally { loading = false }
+    }
+    val domains = listOf("phishing" to "Phishing URLs", "attack_logs" to "Attack Logs", "vulnerable_code" to "Vulnerable Code", "user_behavior" to "User Behavior")
+    val strategies = listOf(
+        Triple("adaptive", "Adaptive", "Let DataForge decide based on real-data coverage and quality."),
+        Triple("real_only", "Real Data Only", "Use acquired real records without synthetic generation."),
+        Triple("synthetic_only", "Synthetic Only", "Generate synthetic records without acquiring real datasets."),
+        Triple("real_plus_synthetic", "Mixed Data", "Combine real and synthetic records to meet the target.")
+    )
+    if (confirmRun && created != null) AlertDialog(
+        onDismissRequest = { confirmRun = false },
+        title = { Text("Start dataset pipeline?") },
+        text = { Text("This will begin processing Request #${created!!.id}.") },
+        confirmButton = { TextButton(onClick = {
+            confirmRun = false
+            scope.launch { saving = true; try { created = repository.runRequest(created!!.id); error = null } catch (e: Exception) { error = e.message ?: "Pipeline could not start" } finally { saving = false } }
+        }) { Text("Start pipeline") } },
+        dismissButton = { TextButton(onClick = { confirmRun = false }) { Text("Cancel") } }
+    )
+    LazyColumn(contentPadding = PaddingValues(bottom = 28.dp)) {
+        item { ForgePageHeader("Create Dataset", "Submit a natural-language dataset request to DataForge") }
+        if (created != null) item {
+            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFFEAF5D8))) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Request #${created!!.id} created", fontWeight = FontWeight.SemiBold)
+                    Text("Status: ${created!!.status} · ${created!!.record_count} records")
+                    if (created!!.status == "pending") Button(enabled = !saving, onClick = {
+                        if (prefs.getBoolean("confirm_before_run", true)) confirmRun = true
+                        else scope.launch { saving = true; try { created = repository.runRequest(created!!.id) } catch (e: Exception) { error = e.message ?: "Pipeline could not start" } finally { saving = false } }
+                    }, colors = ButtonDefaults.buttonColors(containerColor = forgeInk)) { Text(if (saving) "Starting…" else "Start pipeline", color = Color.White) }
+                    TextButton(onClick = onCreated) { Text("View requests") }
+                }
+            }
+        }
+        if (error != null) item { Text(error!!, Modifier.padding(horizontal = 18.dp), color = Color(0xFFB42318), style = MaterialTheme.typography.bodySmall) }
+        item {
+            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFEFB)), border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE5E2DA)), shape = RoundedCornerShape(14.dp)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(15.dp)) {
+                    Text("Dataset requirements", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)
+                    Text("Project", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium)
+                    ExposedDropdownMenuBox(expanded = projectMenu, onExpandedChange = { projectMenu = !projectMenu }) {
+                        OutlinedTextField(projects.firstOrNull { it.id == projectId }?.name ?: if (loading) "Loading projects…" else "Select a project",
+                            {}, Modifier.fillMaxWidth().menuAnchor(), readOnly = true, trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(projectMenu) })
+                        ExposedDropdownMenu(expanded = projectMenu, onDismissRequest = { projectMenu = false }) {
+                            projects.forEach { p -> DropdownMenuItem(text = { Text(p.name) }, onClick = { projectId = p.id; projectMenu = false }) }
+                        }
+                    }
+                    Text("Domain", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        domains.chunked(2).forEach { pair ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                pair.forEach { (value, label) ->
+                                    val selected = domain == value
+                                    Card(Modifier.weight(1f).clickable { domain = value }, colors = CardDefaults.cardColors(containerColor = if (selected) Color(0xFFEAF5D8) else Color(0xFFF7F5F0)), border = androidx.compose.foundation.BorderStroke(if (selected) 1.5.dp else 1.dp, if (selected) Color(0xFF79A83B) else Color(0xFFE5E2DA))) {
+                                        Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            RadioButton(selected, { domain = value }); Spacer(Modifier.width(4.dp))
+                                            Text(label, style = MaterialTheme.typography.bodySmall, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Text("Required records", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium)
+                    OutlinedTextField(count, { count = it.filter(Char::isDigit).take(7) }, Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("50000") }, supportingText = { Text("Enter between 1 and 5,000,000 records") })
+                    Text("Natural-language requirements", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium)
+                    OutlinedTextField(requirements, { requirements = it.take(5000) }, Modifier.fillMaxWidth(), minLines = 5, placeholder = { Text("Describe required labels, features, class balance, quality constraints, and exclusions…") }, supportingText = { Text("${requirements.length}/5000 characters · Features and labels are inferred automatically") })
+                    Text("Generation strategy", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        strategies.forEach { (value, label, description) ->
+                            val selected = strategy == value
+                            Card(Modifier.fillMaxWidth().clickable { strategy = value }, colors = CardDefaults.cardColors(containerColor = if (selected) Color(0xFFEAF5D8) else Color(0xFFF7F5F0)), border = androidx.compose.foundation.BorderStroke(if (selected) 1.5.dp else 1.dp, if (selected) Color(0xFF79A83B) else Color(0xFFE5E2DA))) {
+                                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    RadioButton(selected, { strategy = value })
+                                    Column(Modifier.weight(1f)) {
+                                        Text(label + if (value == "adaptive") " · Recommended" else "", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+                                        Text(description, color = forgeMuted, style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Text("Output format", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        listOf("csv", "json", "jsonl", "parquet", "xlsx").forEach { f ->
+                            FilterChip(selected = format == f, onClick = { format = f }, label = { Text(f.uppercase()) })
+                        }
+                    }
+                    Button(enabled = !loading && !saving && projectId != null && count.toLongOrNull()?.let { it in 1..5000000 } == true && requirements.trim().length >= 3,
+                        onClick = {
+                            scope.launch {
+                                saving = true; error = null
+                                try {
+                                    created = repository.createRequest(DatasetRequestCreate(project_id = projectId!!, requirements = requirements.trim(), domain = domain, record_count = count.toLong(), output_format = format, strategy = strategy.takeUnless { it == "adaptive" }))
+                                } catch (e: Exception) { error = e.message ?: "Could not create dataset request" }
+                                finally { saving = false }
+                            }
+                        }, modifier = Modifier.fillMaxWidth().height(48.dp), colors = ButtonDefaults.buttonColors(containerColor = forgeInk), shape = RoundedCornerShape(9.dp)) {
+                        Icon(Icons.Default.AutoAwesome, null, tint = Color.White); Spacer(Modifier.width(8.dp)); Text(if (saving) "Submitting…" else "Create dataset request", color = Color.White)
+                    }
+                }
+            }
+        }
+        item {
+            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFEFB)), border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE5E2DA))) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Text("Requirement understanding", fontWeight = FontWeight.SemiBold)
+                    Text("Describe the dataset in plain language. DataForge's requirement parser extracts relevant features and labels automatically.", color = forgeMuted, style = MaterialTheme.typography.bodySmall)
+                    Text("A request is saved to your DataForge workspace. You can start its pipeline and monitor recorded stages.", color = forgeMuted, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
     }
 }
 
