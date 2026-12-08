@@ -66,7 +66,7 @@ fun WebParityScreen(repository: DataForgeRepository, user: User, onSignOut: susp
     var selectedDatasetId by remember { mutableStateOf<Int?>(null) }
     // The website keeps the five primary workspace destinations in bottom navigation.
     // Its drawer is reserved for secondary management, reference, and system pages.
-    val groups = ForgePage.entries.filter { it != ForgePage.DATASET_DETAIL }.groupBy { it.group }
+    val groups = ForgePage.entries.filter { it != ForgePage.DATASET_DETAIL && it != ForgePage.PROJECT_DETAIL }.groupBy { it.group }
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
