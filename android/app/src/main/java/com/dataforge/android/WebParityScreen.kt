@@ -791,6 +791,7 @@ private fun ForgeQualityReports(repository: DataForgeRepository, onError: (Strin
 
 @Composable
 private fun ForgeDatasetIntelligence(repository: DataForgeRepository, onError: (String) -> Unit) {
+    val scope = rememberCoroutineScope()
     var datasets by remember { mutableStateOf<List<Dataset>>(emptyList()) }
     var selectedId by remember { mutableStateOf<Int?>(null) }
     var leftId by remember { mutableStateOf<Int?>(null) }
@@ -808,7 +809,7 @@ private fun ForgeDatasetIntelligence(repository: DataForgeRepository, onError: (
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Dataset profiler and validation", fontWeight = FontWeight.SemiBold)
                     datasets.forEach { ds -> Row(verticalAlignment = Alignment.CenterVertically) { RadioButton(selectedId == ds.id, { selectedId = ds.id; profile = null }); Text(ds.name) } }
-                    Button(enabled = selectedId != null && !busy, onClick = { busy = true; profile = null; kotlinx.coroutines.MainScope().launch { try { profile = repository.profile(selectedId!!) } catch (e: Exception) { onError(e.message ?: "Profiling failed") } finally { busy = false } } }, colors = ButtonDefaults.buttonColors(containerColor = forgeInk)) { Text(if (busy) "Analyzing…" else "Analyze dataset", color = Color.White) }
+                    Button(enabled = selectedId != null && !busy, onClick = { busy = true; profile = null; scope.launch { try { profile = repository.profile(selectedId!!) } catch (e: Exception) { onError(e.message ?: "Profiling failed") } finally { busy = false } } }, colors = ButtonDefaults.buttonColors(containerColor = forgeInk)) { Text(if (busy) "Analyzing…" else "Analyze dataset", color = Color.White) }
                     profile?.let { result -> result.forEach { (key, value) -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text(key.replace('_', ' '), color = forgeMuted, style = MaterialTheme.typography.bodySmall); Text(value?.toString() ?: "—", style = MaterialTheme.typography.bodySmall) } } }
                 }
             }
