@@ -170,7 +170,7 @@ fun WebParityScreen(repository: DataForgeRepository, user: User, onSignOut: susp
                     }
                 }
                 when(page) {
-                    ForgePage.DASHBOARD -> ForgeDashboard(repository, onError = { globalError = it })
+                    ForgePage.DASHBOARD -> ForgeDashboard(repository, user, onError = { globalError = it })
                     ForgePage.PROJECTS -> ForgeProjects(repository, onError = { globalError = it })
                     ForgePage.CREATE, ForgePage.REQUESTS, ForgePage.PIPELINES ->
                         ForgeRequests(repository, createOnly = page == ForgePage.CREATE, onError = { globalError = it })
