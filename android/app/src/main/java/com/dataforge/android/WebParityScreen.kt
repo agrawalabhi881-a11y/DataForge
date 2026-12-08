@@ -339,6 +339,8 @@ private fun ForgeRequests(repository: DataForgeRepository, createOnly: Boolean, 
     var count by remember { mutableStateOf("1000") }
     var format by remember { mutableStateOf("csv") }
     var loading by remember { mutableStateOf(true) }
+    var selectedStages by remember { mutableStateOf<Pair<Int, List<PipelineStage>>?>(null) }
+    var loadingStagesFor by remember { mutableStateOf<Int?>(null) }
     suspend fun load() { try { projects=repository.projects(); requests=repository.requests() } catch(e:Exception){onError(e.message ?: "Request load failed")} finally {loading=false} }
     LaunchedEffect(Unit) { load() }
     LazyColumn(contentPadding = PaddingValues(bottom = 20.dp)) {
@@ -369,11 +371,39 @@ private fun ForgeRequests(repository: DataForgeRepository, createOnly: Boolean, 
                     Row {
                         TextButton(enabled=req.status=="pending",onClick={scope.launch{try{repository.runRequest(req.id);load()}catch(e:Exception){onError(e.message ?: "Run failed")}}}){Text("Run pipeline")}
                         TextButton(enabled=req.status=="pending"||req.status=="processing",onClick={scope.launch{try{repository.cancelRequest(req.id);load()}catch(e:Exception){onError(e.message ?: "Cancel failed")}}}){Text("Cancel")}
-                        TextButton(onClick={scope.launch{try{val stages=repository.requestStages(req.id);onError("Pipeline stages: "+stages.joinToString { (it.name ?: it.stage ?: "Stage")+" — "+(it.status ?: "unknown") })}catch(e:Exception){onError(e.message ?: "Stage lookup failed")}}}){Text("Stages")}
+                        TextButton(enabled=loadingStagesFor != req.id,onClick={scope.launch{loadingStagesFor=req.id;try{selectedStages=req.id to repository.requestStages(req.id)}catch(e:Exception){onError(e.message ?: "Stage lookup failed")}finally{loadingStagesFor=null}}}){Text(if(loadingStagesFor==req.id) "Loading…" else "Stages")}
                     }
                 }
             }
         }
+    }
+    selectedStages?.let { (requestId, stages) ->
+        AlertDialog(
+            onDismissRequest = { selectedStages = null },
+            title = { Text("Pipeline stages · Request #$requestId") },
+            text = {
+                if (stages.isEmpty()) Text("The backend has not returned any pipeline stages for this request.")
+                else Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    stages.forEachIndexed { index, stage ->
+                        Row(verticalAlignment = Alignment.Top) {
+                            Surface(color = when(stage.status?.lowercase()) {
+                                "completed", "success", "passed" -> Color(0xFFE6F3D8)
+                                "failed", "error" -> Color(0xFFFFE7E2)
+                                "processing", "running" -> Color(0xFFE8F0FE)
+                                else -> Color(0xFFF0EEE8)
+                            }, shape = RoundedCornerShape(18.dp)) { Text("${index + 1}", Modifier.padding(horizontal = 9.dp, vertical = 4.dp), color = forgeInk) }
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(stage.name ?: stage.stage ?: "Stage ${index + 1}", fontWeight = FontWeight.SemiBold)
+                                Text((stage.status ?: "status unavailable").replace('_', ' '), color = forgeMuted, style = MaterialTheme.typography.bodySmall)
+                                stage.message?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { selectedStages = null }) { Text("Close") } }
+        )
     }
 }
 
