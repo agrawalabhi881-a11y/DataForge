@@ -533,7 +533,7 @@ private fun ForgeProjects(
                         }
                     }
                     Text(p.description?.takeIf { it.isNotBlank() } ?: "No description provided.",
-                        color = forgeMuted, style = MaterialTheme.typography.bodySmall, minLines = 2)
+                        color = forgeMuted, style = MaterialTheme.typography.bodySmall, maxLines = 3)
                     HorizontalDivider(color = Color(0xFFE7E5DF))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Created " + p.created_at.take(10), color = forgeMuted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f))
@@ -661,6 +661,7 @@ private fun ForgeProjectMetric(label: String, value: String, modifier: Modifier 
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ForgeCreateDataset(
     repository: DataForgeRepository,
@@ -680,6 +681,7 @@ private fun ForgeCreateDataset(
     var strategy by remember { mutableStateOf(prefs.getString("default_strategy", "adaptive") ?: "adaptive") }
     var format by remember { mutableStateOf(prefs.getString("default_format", "csv") ?: "csv") }
     var created by remember { mutableStateOf<DatasetRequest?>(null) }
+    var confirmRun by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(true) }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -695,6 +697,16 @@ private fun ForgeCreateDataset(
         Triple("synthetic_only", "Synthetic Only", "Generate synthetic records without acquiring real datasets."),
         Triple("real_plus_synthetic", "Mixed Data", "Combine real and synthetic records to meet the target.")
     )
+    if (confirmRun && created != null) AlertDialog(
+        onDismissRequest = { confirmRun = false },
+        title = { Text("Start dataset pipeline?") },
+        text = { Text("This will begin processing Request #${created!!.id}.") },
+        confirmButton = { TextButton(onClick = {
+            confirmRun = false
+            scope.launch { saving = true; try { created = repository.runRequest(created!!.id); error = null } catch (e: Exception) { error = e.message ?: "Pipeline could not start" } finally { saving = false } }
+        }) { Text("Start pipeline") } },
+        dismissButton = { TextButton(onClick = { confirmRun = false }) { Text("Cancel") } }
+    )
     LazyColumn(contentPadding = PaddingValues(bottom = 28.dp)) {
         item { ForgePageHeader("Create Dataset", "Submit a natural-language dataset request to DataForge") }
         if (created != null) item {
@@ -703,10 +715,8 @@ private fun ForgeCreateDataset(
                     Text("Request #${created!!.id} created", fontWeight = FontWeight.SemiBold)
                     Text("Status: ${created!!.status} · ${created!!.record_count} records")
                     if (created!!.status == "pending") Button(enabled = !saving, onClick = {
-                        if (prefs.getBoolean("confirm_before_run", true)) {
-                            error = "Pipeline start requires confirmation. Tap Start pipeline again to confirm."
-                        }
-                        scope.launch { saving = true; try { created = repository.runRequest(created!!.id) } catch (e: Exception) { error = e.message ?: "Pipeline could not start" } finally { saving = false } }
+                        if (prefs.getBoolean("confirm_before_run", true)) confirmRun = true
+                        else scope.launch { saving = true; try { created = repository.runRequest(created!!.id) } catch (e: Exception) { error = e.message ?: "Pipeline could not start" } finally { saving = false } }
                     }, colors = ButtonDefaults.buttonColors(containerColor = forgeInk)) { Text(if (saving) "Starting…" else "Start pipeline", color = Color.White) }
                     TextButton(onClick = onCreated) { Text("View requests") }
                 }
