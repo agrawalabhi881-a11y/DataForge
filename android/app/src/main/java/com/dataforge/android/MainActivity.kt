@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.util.Base64
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
@@ -20,6 +21,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.dataforge.android.data.DataForgeRepository
@@ -184,7 +186,7 @@ private fun DataForgeRoot(
                     title = {
                         Column {
                             Text("DataForge", fontWeight = FontWeight.Bold)
-                            Text("Intelligent dataset platform", style = MaterialTheme.typography.labelSmall)
+                            Text("Smart Data Generator", style = MaterialTheme.typography.labelSmall)
                         }
                     },
                     actions = {
@@ -220,8 +222,11 @@ private fun DataForgeRoot(
                             Modifier.size(76.dp).background(Color(0xFFE9F8C9), RoundedCornerShape(23.dp)),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text("D", color = Color(0xFF25351A), style = MaterialTheme.typography.headlineLarge,
-                                fontWeight = FontWeight.ExtraBold)
+                            Image(
+                                painter = painterResource(id = R.drawable.dataforge_mark),
+                                contentDescription = "DataForge logo",
+                                modifier = Modifier.size(52.dp)
+                            )
                         }
                         Spacer(Modifier.height(22.dp))
                         Text("Welcome to DataForge", style = MaterialTheme.typography.headlineSmall,
