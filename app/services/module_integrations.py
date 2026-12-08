@@ -9,6 +9,8 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
+from app.core.storage import resolve_storage_path
+
 
 def _merge_parsed_requirements(request, parsed) -> dict:
     """Merge LLM-extracted details without overriding explicit request controls."""
@@ -385,7 +387,7 @@ def process_and_assess(request, acquired):
     frames, source_files, warnings, normalization_reports = [], [], [], []
     for item in acquired:
         try:
-            path = Path(str(item["storage_uri"]))
+            path = resolve_storage_path(str(item["storage_uri"]))
             loaded = load_dataset(path)
             normalized = normalize_dataframe(loaded.dataframe)
             frame = normalized.dataframe
