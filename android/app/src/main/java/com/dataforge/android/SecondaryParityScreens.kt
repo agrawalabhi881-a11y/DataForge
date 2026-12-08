@@ -111,7 +111,7 @@ fun ForgeDiscoveryParity(repository: DataForgeRepository, onError: (String)->Uni
                 source.access_conditions?.let{Text("Access: "+it,style=MaterialTheme.typography.bodySmall,color=secMuted)}
                 Row {
                     TextButton(onClick={detail=source}){Text("View metadata")}
-                    TextButton(onClick={runCatching{context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(source.source_url)))}.onFailure{onError("Unable to open source URL.")}){Icon(Icons.Default.OpenInNew,null);Text("Visit source")}
+                    TextButton(onClick={runCatching{context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(source.source_url)))}.onFailure{onError("Unable to open source URL.")}}){Icon(Icons.Default.OpenInNew,null);Text("Visit source")}
                 }
             }
         }
@@ -275,7 +275,7 @@ fun ForgeSettingsParity(user:User){
         item{SecHeader("Settings","Manage account information and local workspace defaults. Server connection settings are managed by deployment.")}
         item{SecCard{Row(verticalAlignment=Alignment.CenterVertically){Icon(Icons.Default.AccountCircle,null);Text("Account",fontWeight=FontWeight.SemiBold)};Text(user.name,fontWeight=FontWeight.Medium);Text(user.email,style=MaterialTheme.typography.bodySmall,color=secMuted);Text("Your account is managed through the configured Google sign-in provider.",style=MaterialTheme.typography.labelSmall,color=secMuted)}}
         item{SecCard{
-            Row(verticalAlignment=Alignment.CenterVertically){Icon(Icons.Default.Database,null);Text("Dataset creation defaults",fontWeight=FontWeight.SemiBold)}
+            Row(verticalAlignment=Alignment.CenterVertically){Icon(Icons.Default.Storage,null);Text("Dataset creation defaults",fontWeight=FontWeight.SemiBold)}
             Text("These preferences preselect options when creating a dataset. You can change them for each request.",style=MaterialTheme.typography.bodySmall,color=secMuted)
             Text("Default generation strategy",fontWeight=FontWeight.SemiBold,style=MaterialTheme.typography.labelMedium)
             listOf("adaptive" to "Adaptive","real_only" to "Real data only","synthetic_only" to "Synthetic only","real_plus_synthetic" to "Mixed data").forEach{o->Row(Modifier.fillMaxWidth().clickable{strategy=o.first;saved=false},verticalAlignment=Alignment.CenterVertically){RadioButton(strategy==o.first,{strategy=o.first;saved=false});Text(o.second,style=MaterialTheme.typography.bodySmall)}}
