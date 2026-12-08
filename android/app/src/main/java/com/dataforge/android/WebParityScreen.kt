@@ -294,6 +294,8 @@ private fun ForgeProjects(repository: DataForgeRepository, onError: (String) -> 
     var desc by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(true) }
     var confirmDelete by remember { mutableStateOf<Project?>(null) }
+    var selectedProject by remember { mutableStateOf<Project?>(null) }
+    var projectWorkspace by remember { mutableStateOf<String?>(null) }
     suspend fun load() { loading = true; try { projects = repository.projects() } catch(e: Exception) { onError(e.message ?: "Project load failed") }; loading = false }
     LaunchedEffect(Unit) { load() }
     LazyColumn(contentPadding = PaddingValues(bottom = 20.dp)) {
@@ -311,7 +313,7 @@ private fun ForgeProjects(repository: DataForgeRepository, onError: (String) -> 
         }
         if (loading) item { LinearProgressIndicator(Modifier.fillMaxWidth().padding(16.dp)) }
         items(projects, key = { it.id }) { p ->
-            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFEFB))) {
+            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp).clickable { selectedProject = p }, colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFEFB))) {
                 Column(Modifier.padding(14.dp)) {
                     Text(p.name, fontWeight = FontWeight.SemiBold)
                     Text(p.description ?: "No description", color = forgeMuted, style = MaterialTheme.typography.bodySmall)
@@ -323,6 +325,32 @@ private fun ForgeProjects(repository: DataForgeRepository, onError: (String) -> 
                 }
             }
         }
+    }
+    selectedProject?.let { p ->
+        LaunchedEffect(p.id) {
+            projectWorkspace = try {
+                val full = repository.projects().firstOrNull { it.id == p.id } ?: p
+                val projectRequests = repository.requests(projectId = p.id)
+                val projectDatasets = repository.datasets(projectId = p.id)
+                buildString {
+                    appendLine(full.name)
+                    appendLine(full.description ?: "No description")
+                    appendLine("Project #${full.id} • ${full.status}")
+                    appendLine()
+                    appendLine("Requests (${projectRequests.size})")
+                    projectRequests.forEach { appendLine("• Request #${it.id} — ${it.status} — ${it.record_count} records") }
+                    appendLine()
+                    appendLine("Datasets (${projectDatasets.size})")
+                    projectDatasets.forEach { appendLine("• ${it.name} — ${it.record_count} records — ${it.quality_status}") }
+                }
+            } catch (e: Exception) { "Could not load this workspace: ${e.message ?: "API error"}" }
+        }
+        AlertDialog(
+            onDismissRequest = { selectedProject = null; projectWorkspace = null },
+            title = { Text("Project workspace") },
+            text = { Text(projectWorkspace ?: "Loading project details…") },
+            confirmButton = { TextButton(onClick = { selectedProject = null; projectWorkspace = null }) { Text("Close") } }
+        )
     }
     confirmDelete?.let { p ->
         AlertDialog(onDismissRequest = { confirmDelete = null }, title = { Text("Delete project?") },
