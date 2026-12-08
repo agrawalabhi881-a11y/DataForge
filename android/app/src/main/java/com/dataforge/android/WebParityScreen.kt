@@ -47,7 +47,8 @@ private enum class ForgePage(val label: String, val group: String) {
     ABOUT("About", "Reference"),
     FEEDBACK("Feedback", "System"),
     SETTINGS("Settings", "System"),
-    ACCOUNT("Account", "System")
+    ACCOUNT("Account", "System"),
+    SEARCH("Search", "Search")
 }
 
 private val forgeInk = Color(0xFF1C1D1A)
@@ -64,9 +65,10 @@ fun WebParityScreen(repository: DataForgeRepository, user: User, onSignOut: susp
     var globalError by remember { mutableStateOf<String?>(null) }
     var selectedProjectId by remember { mutableStateOf<Int?>(null) }
     var selectedDatasetId by remember { mutableStateOf<Int?>(null) }
+    var globalSearchQuery by remember { mutableStateOf("") }
     // The website keeps the five primary workspace destinations in bottom navigation.
     // Its drawer is reserved for secondary management, reference, and system pages.
-    val groups = ForgePage.entries.filter { it != ForgePage.DATASET_DETAIL && it != ForgePage.PROJECT_DETAIL }.groupBy { it.group }
+    val groups = ForgePage.entries.filter { it != ForgePage.DATASET_DETAIL && it != ForgePage.PROJECT_DETAIL && it != ForgePage.SEARCH }.groupBy { it.group }
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
@@ -115,6 +117,7 @@ fun WebParityScreen(repository: DataForgeRepository, user: User, onSignOut: susp
                                         ForgePage.FEEDBACK -> Icons.Default.Feedback
                                         ForgePage.SETTINGS -> Icons.Default.Settings
                                         ForgePage.ACCOUNT -> Icons.Default.AccountCircle
+                                        ForgePage.SEARCH -> Icons.Default.Search
                                     }, contentDescription = null)
                                 }
                             )
@@ -145,6 +148,9 @@ fun WebParityScreen(repository: DataForgeRepository, user: User, onSignOut: susp
                         }
                     },
                     actions = {
+                        IconButton(onClick = { globalSearchQuery = ""; page = ForgePage.SEARCH }) {
+                            Icon(Icons.Default.Search, contentDescription = "Search projects and datasets", tint = forgeInk)
+                        }
                         Box(Modifier.padding(end = 14.dp).size(30.dp).background(forgeLime, RoundedCornerShape(8.dp)), Alignment.Center) {
                             Text(user.name.take(1).uppercase(), fontWeight = FontWeight.Bold, color = forgeInk)
                         }
@@ -201,6 +207,7 @@ fun WebParityScreen(repository: DataForgeRepository, user: User, onSignOut: susp
                     ForgePage.FEEDBACK -> ForgeFeedbackParity()
                     ForgePage.SETTINGS -> ForgeSettingsParity(user)
                     ForgePage.ACCOUNT -> ForgeAccount(user, onSignOut)
+                    ForgePage.SEARCH -> ForgeGlobalSearch(repository, globalSearchQuery, onQueryChange = { globalSearchQuery = it }, onOpenProject = { selectedProjectId = it.id; page = ForgePage.PROJECT_DETAIL }, onOpenDataset = { selectedDatasetId = it.id; page = ForgePage.DATASET_DETAIL }, onError = { globalError = it })
                 }
             }
         }
@@ -1352,39 +1359,78 @@ private fun ForgeDatasetIntelligence(repository: DataForgeRepository, onError: (
 }
 
 @Composable
-private fun ForgeGlobalSearch(repository: DataForgeRepository, query: String, onError: (String) -> Unit) {
+private fun ForgeGlobalSearch(
+    repository: DataForgeRepository,
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onOpenProject: (Project) -> Unit,
+    onOpenDataset: (Dataset) -> Unit,
+    onError: (String) -> Unit
+) {
     var projects by remember { mutableStateOf<List<Project>>(emptyList()) }
-    var requests by remember { mutableStateOf<List<DatasetRequest>>(emptyList()) }
     var datasets by remember { mutableStateOf<List<Dataset>>(emptyList()) }
-    var sources by remember { mutableStateOf<List<DiscoverySource>>(emptyList()) }
-    var loading by remember { mutableStateOf(true) }
+    var loading by remember { mutableStateOf(false) }
     LaunchedEffect(query) {
-        loading = true
-        try {
-            val q = query.trim()
-            if (q.isNotEmpty()) {
-                projects = repository.projects().filter { it.name.contains(q, true) || it.description.orEmpty().contains(q, true) }
-                requests = repository.requests().filter { it.requirements.contains(q, true) || it.domain.contains(q, true) || it.status.contains(q, true) }
-                datasets = repository.datasets().filter { it.name.contains(q, true) || it.domain.contains(q, true) || it.dataset_code.orEmpty().contains(q, true) }
-                sources = repository.discovery(search = q)
-            } else { projects = emptyList(); requests = emptyList(); datasets = emptyList(); sources = emptyList() }
-        } catch (e: Exception) { onError(e.message ?: "Search failed") } finally { loading = false }
+        val q = query.trim()
+        if (q.isBlank()) {
+            projects = emptyList()
+            datasets = emptyList()
+            loading = false
+        } else {
+            loading = true
+            try {
+                val (allProjects, allDatasets) = kotlinx.coroutines.coroutineScope {
+                    val projectResult = kotlinx.coroutines.async { repository.projects() }
+                    val datasetResult = kotlinx.coroutines.async { repository.datasets() }
+                    projectResult.await() to datasetResult.await()
+                }
+                projects = allProjects.filter { it.name.contains(q, true) || it.description.orEmpty().contains(q, true) || it.status.contains(q, true) }.take(10)
+                datasets = allDatasets.filter { it.name.contains(q, true) || it.domain.contains(q, true) || it.dataset_code.orEmpty().contains(q, true) || it.quality_status.contains(q, true) || it.source_type.contains(q, true) }.take(10)
+            } catch (e: Exception) {
+                onError(e.message ?: "Search failed")
+            } finally {
+                loading = false
+            }
+        }
     }
     LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
-        item { ForgePageHeader("Search", if (query.isBlank()) "Search your DataForge workspace" else "Results for “" + query + "”") }
+        item { ForgePageHeader("Search", "Find projects and datasets in your DataForge workspace") }
+        item {
+            OutlinedTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                placeholder = { Text("Search datasets, projects…") },
+                leadingIcon = { Icon(Icons.Default.Search, null) },
+                singleLine = true
+            )
+        }
         if (loading) item { LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 18.dp)) }
         item { ForgeSectionTitle("Projects · " + projects.size) }
-        if (!loading && projects.isEmpty()) item { ForgeEmpty("No matching projects.") }
-        items(projects, key = { "p-" + it.id }) { ForgeRecordCard(it.name, "Project #" + it.id, it.description ?: "No description", it.status) }
-        item { ForgeSectionTitle("Requests · " + requests.size) }
-        if (!loading && requests.isEmpty()) item { ForgeEmpty("No matching requests.") }
-        items(requests, key = { "r-" + it.id }) { ForgeRecordCard("Request #" + it.id, it.domain, it.record_count.toString() + " records", it.status) }
+        if (!loading && query.isNotBlank() && projects.isEmpty()) item { ForgeEmpty("No matching projects.") }
+        items(projects, key = { "search-project-" + it.id }) { project ->
+            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clickable { onOpenProject(project) },
+                colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFEFB)),
+                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE5E2DA))) {
+                Column(Modifier.padding(14.dp)) {
+                    Text(project.name, fontWeight = FontWeight.SemiBold)
+                    Text("Project · " + project.status + " · #" + project.id, color = forgeMuted, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
         item { ForgeSectionTitle("Datasets · " + datasets.size) }
-        if (!loading && datasets.isEmpty()) item { ForgeEmpty("No matching datasets.") }
-        items(datasets, key = { "d-" + it.id }) { ForgeRecordCard(it.name, it.domain, it.record_count.toString() + " records · " + it.file_format, it.quality_status) }
-        item { ForgeSectionTitle("Discovered sources · " + sources.size) }
-        if (!loading && sources.isEmpty()) item { ForgeEmpty("No matching discovered sources.") }
-        items(sources, key = { "s-" + it.id }) { ForgeRecordCard(it.name, it.platform, it.source_url, it.license_status) }
+        if (!loading && query.isNotBlank() && datasets.isEmpty()) item { ForgeEmpty("No matching datasets.") }
+        items(datasets, key = { "search-dataset-" + it.id }) { dataset ->
+            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clickable { onOpenDataset(dataset) },
+                colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFEFB)),
+                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE5E2DA))) {
+                Column(Modifier.padding(14.dp)) {
+                    Text(dataset.name, fontWeight = FontWeight.SemiBold)
+                    Text("Dataset · " + dataset.domain.replace('_', ' ') + " · #" + dataset.id, color = forgeMuted, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+        if (!loading && query.isBlank()) item { ForgeEmpty("Enter at least one character to search your projects and datasets.") }
     }
 }
 
