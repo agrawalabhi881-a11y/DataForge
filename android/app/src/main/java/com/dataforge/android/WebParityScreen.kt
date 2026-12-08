@@ -882,21 +882,3 @@ private fun ForgeSettings(user: User) {
         Text("Connected to the shared DataForge backend. Backend connection details are managed by deployment and cannot be edited here.", color = forgeMuted, style = MaterialTheme.typography.bodySmall)
     }
 }
-
-    val scope=rememberCoroutineScope()
-    Column(Modifier.fillMaxSize().padding(18.dp)){
-        ForgePageHeader("Account & settings","Your DataForge identity and session")
-        Card(colors=CardDefaults.cardColors(containerColor=Color(0xFFFFFEFB))){
-            Column(Modifier.padding(18.dp)){
-                Text(user.name,style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
-                Text(user.email,color=forgeMuted)
-                Text("Account ID: ${user.id}",style=MaterialTheme.typography.labelSmall,color=forgeMuted)
-                Spacer(Modifier.height(20.dp))
-                Button(onClick={scope.launch{onSignOut()}},colors=ButtonDefaults.buttonColors(containerColor=forgeInk)){Text("Sign out",color=Color.White)}
-            }
-        }
-        Spacer(Modifier.height(12.dp))
-        Text("API connection",fontWeight=FontWeight.SemiBold)
-        Text("Connected to the shared DataForge backend. Your web and Android workspace use the same account and database.",color=forgeMuted,style=MaterialTheme.typography.bodySmall)
-    }
-}
