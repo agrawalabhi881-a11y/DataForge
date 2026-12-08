@@ -1,6 +1,13 @@
 package com.dataforge.android
 
 import android.content.Context
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import android.content.ContentValues
 import android.os.Build
 import android.os.Environment
@@ -302,6 +309,33 @@ fun ForgeExportsParity(repository:DataForgeRepository,onError:(String)->Unit){
     var query by remember{mutableStateOf("")}
     var status by remember{mutableStateOf("")}
     var refresh by remember{mutableIntStateOf(0)}
+    var pendingDownloadNotification by remember{mutableStateOf<Pair<String,Int>?>(null)}
+
+    fun postDownloadNotification(fileName:String, exportId:Int) {
+        val manager=context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val channelId="dataforge_downloads"
+        if(Build.VERSION.SDK_INT>=Build.VERSION_CODES.O) {
+            manager.createNotificationChannel(NotificationChannel(channelId,"Dataset downloads",NotificationManager.IMPORTANCE_DEFAULT))
+        }
+        val builder=if(Build.VERSION.SDK_INT>=Build.VERSION_CODES.O) Notification.Builder(context,channelId) else Notification.Builder(context)
+        manager.notify(exportId,builder.setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setContentTitle("Dataset downloaded")
+            .setContentText("$fileName saved to Downloads/DataForge")
+            .setAutoCancel(true).build())
+    }
+    val notificationPermissionLauncher=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val pending=pendingDownloadNotification
+        if(granted && pending!=null) postDownloadNotification(pending.first,pending.second)
+        pendingDownloadNotification=null
+    }
+    fun notifyDownloadCompleted(fileName:String, exportId:Int) {
+        if(Build.VERSION.SDK_INT>=33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED) {
+            pendingDownloadNotification=fileName to exportId
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            postDownloadNotification(fileName,exportId)
+        }
+    }
     LaunchedEffect(refresh){
         loading=true;message=null
         try{val ds=repository.datasets();rows=ds.map{it to repository.exports(it.id)}}
@@ -320,7 +354,7 @@ fun ForgeExportsParity(repository:DataForgeRepository,onError:(String)->Unit){
                 DropdownMenu(menu,{menu=false}){listOf("" to "All statuses","pending" to "Pending","processing" to "Processing","completed" to "Completed","failed" to "Failed").forEach{o->DropdownMenuItem(text={Text(o.second)},onClick={status=o.first;menu=false})}}}
             Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text(allExports.size.toString()+" export record(s)",fontWeight=FontWeight.SemiBold);Text(allExports.count{it.status=="completed"}.toString()+" completed · "+allExports.count{it.status=="failed"}.toString()+" failed",style=MaterialTheme.typography.labelSmall,color=secMuted)};IconButton(onClick={refresh++}){Icon(Icons.Default.Refresh,"Refresh exports")}}
         }}
-        if(message!=null)item{SecCard{Text(message!!,color=Color(0xFFB42318),style=MaterialTheme.typography.bodySmall);TextButton(onClick={refresh++}){Text("Retry loading")}}}
+        if(message!=null)item{SecCard{Text(message!!,color=if(message!!.startsWith("Saved ")) Color(0xFF397A2B) else Color(0xFFB42318),style=MaterialTheme.typography.bodySmall)}}
         if(loading)item{LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal=18.dp))}
         if(!loading&&filtered.isEmpty())item{Text(if(rows.isEmpty())"No datasets are available. Create a dataset before requesting an export." else "No datasets or export records match this search.",Modifier.padding(22.dp),color=secMuted)}
         items(filtered,key={it.first.id}){(dataset,exports)->
@@ -360,6 +394,7 @@ fun ForgeExportsParity(repository:DataForgeRepository,onError:(String)->Unit){
                                         FileOutputStream(File(dir,name)).use{out->body.byteStream().use{input->input.copyTo(out)}}
                                     }
                                     message="Saved "+name+" to Downloads/DataForge"
+                                    notifyDownloadCompleted(name,ex.id)
                                 }catch(e:Exception){message=e.message ?: "Download failed"}
                                 finally{busy=null}
                             }
