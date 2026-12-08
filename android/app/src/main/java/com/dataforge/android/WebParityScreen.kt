@@ -38,7 +38,6 @@ private enum class ForgePage(val label: String, val group: String) {
     CREATE("Create Dataset", "Workspace"),
     DISCOVERY("Data Discovery", "Workspace"),
     PIPELINES("Pipelines", "Workspace"),
-    REQUESTS("Requests", "Workspace"),
     DATASETS("Datasets", "Data Management"),
     QUALITY("Quality Reports", "Data Management"),
     INTELLIGENCE("Dataset Intelligence", "Data Management"),
@@ -105,7 +104,6 @@ fun WebParityScreen(repository: DataForgeRepository, user: User, onSignOut: susp
                                         ForgePage.CREATE -> Icons.Default.AddBox
                                         ForgePage.DISCOVERY -> Icons.Default.Search
                                         ForgePage.PIPELINES -> Icons.Default.AccountTree
-                                        ForgePage.REQUESTS -> Icons.Default.Send
                                         ForgePage.DATASETS -> Icons.Default.Storage
                                         ForgePage.QUALITY -> Icons.Default.Verified
                                         ForgePage.INTELLIGENCE -> Icons.Default.Psychology
@@ -154,18 +152,18 @@ fun WebParityScreen(repository: DataForgeRepository, user: User, onSignOut: susp
             },
             bottomBar = {
                 NavigationBar(containerColor = Color(0xFFFFFEFB)) {
-                    listOf(ForgePage.DASHBOARD, ForgePage.PROJECTS, ForgePage.REQUESTS, ForgePage.DISCOVERY, ForgePage.DATASETS).forEach { item ->
+                    listOf(ForgePage.DASHBOARD, ForgePage.PROJECTS, ForgePage.CREATE, ForgePage.DISCOVERY, ForgePage.DATASETS).forEach { item ->
                         NavigationBarItem(
                             selected = page == item,
-                            onClick = { page = item; globalError = null },
+                            onClick = { if (item == ForgePage.CREATE) selectedProjectId = null; page = item; globalError = null },
                             icon = { Icon(when(item) {
                                 ForgePage.DASHBOARD -> Icons.Default.Dashboard
                                 ForgePage.PROJECTS -> Icons.Default.Folder
-                                ForgePage.REQUESTS -> Icons.Default.Send
+                                ForgePage.CREATE -> Icons.Default.AddBox
                                 ForgePage.DISCOVERY -> Icons.Default.Search
                                 else -> Icons.Default.Storage
                             }, contentDescription = item.label) },
-                            label = { Text(if (item == ForgePage.DISCOVERY) "Data" else item.label, maxLines = 1) },
+                            label = { Text(if (item == ForgePage.DISCOVERY) "Data" else if (item == ForgePage.CREATE) "Create" else item.label, maxLines = 1) },
                             colors = NavigationBarItemDefaults.colors(selectedIconColor = forgeInk,
                                 selectedTextColor = forgeInk, indicatorColor = forgeLime.copy(alpha = .65f))
                         )
@@ -188,8 +186,7 @@ fun WebParityScreen(repository: DataForgeRepository, user: User, onSignOut: susp
                     ForgePage.PROJECT_DETAIL -> selectedProjectId?.let { id ->
                         ForgeProjectDetails(repository, id, onBack = { page = ForgePage.PROJECTS }, onCreateDataset = { selectedProjectId = id; page = ForgePage.CREATE }, onError = { globalError = it })
                     } ?: ForgeProjects(repository, onOpenProject = { selectedProjectId = it.id; page = ForgePage.PROJECT_DETAIL }, onError = { globalError = it })
-                    ForgePage.CREATE -> ForgeCreateDataset(repository, initialProjectId = selectedProjectId, onCreated = { page = ForgePage.REQUESTS }, onError = { globalError = it })
-                    ForgePage.REQUESTS -> ForgeRequests(repository, createOnly = false, onError = { globalError = it })
+                    ForgePage.CREATE -> ForgeCreateDataset(repository, initialProjectId = selectedProjectId, onCreated = { page = ForgePage.PROJECT_DETAIL }, onError = { globalError = it })
                     ForgePage.PIPELINES -> ForgePipelines(repository, onError = { globalError = it })
                     ForgePage.DISCOVERY -> ForgeDiscovery(repository, onError = { globalError = it })
                     ForgePage.DATASETS -> ForgeDatasets(repository, mode = page, onError = { globalError = it })
@@ -671,7 +668,6 @@ private fun ForgeCreateDataset(
     val scope = rememberCoroutineScope()
     var projects by remember { mutableStateOf<List<Project>>(emptyList()) }
     var projectId by remember { mutableStateOf(initialProjectId) }
-    var projectMenu by remember { mutableStateOf(false) }
     var domain by remember { mutableStateOf("phishing") }
     var count by remember { mutableStateOf("50000") }
     var requirements by remember { mutableStateOf("") }
@@ -694,6 +690,35 @@ private fun ForgeCreateDataset(
         Triple("synthetic_only", "Synthetic Only", "Generate synthetic records without acquiring real datasets."),
         Triple("real_plus_synthetic", "Mixed Data", "Combine real and synthetic records to meet the target.")
     )
+    // Start dataset creation with project selection. Project workspaces pass an ID and skip this step.
+    if (projectId == null) {
+        LazyColumn(contentPadding = PaddingValues(bottom = 28.dp)) {
+            item { ForgePageHeader("Create Dataset", "First, choose the project this dataset belongs to") }
+            if (loading) item { LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 18.dp)) }
+            error?.let { message -> item { Text(message, Modifier.padding(horizontal = 18.dp), color = Color(0xFFB42318)) } }
+            if (!loading && projects.isEmpty()) item { ForgeEmpty("No active projects found. Create a project before creating a dataset.") }
+            items(projects, key = { "select-project-${it.id}" }) { p ->
+                Card(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clickable { projectId = p.id },
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFEFB)),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE5E2DA)),
+                    shape = RoundedCornerShape(13.dp)
+                ) {
+                    Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Folder, null, tint = Color(0xFF527D22), modifier = Modifier.size(28.dp))
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(p.name, fontWeight = FontWeight.SemiBold, color = forgeInk)
+                            Text(p.description?.takeIf { it.isNotBlank() } ?: "No description", color = forgeMuted, style = MaterialTheme.typography.bodySmall, maxLines = 2)
+                            Text("Project #${p.id} · ${p.status}", color = forgeMuted, style = MaterialTheme.typography.labelSmall)
+                        }
+                        Icon(Icons.Default.ChevronRight, null, tint = forgeMuted)
+                    }
+                }
+            }
+        }
+        return
+    }
     if (confirmRun && created != null) AlertDialog(
         onDismissRequest = { confirmRun = false },
         title = { Text("Start dataset pipeline?") },
@@ -715,7 +740,7 @@ private fun ForgeCreateDataset(
                         if (prefs.getBoolean("confirm_before_run", true)) confirmRun = true
                         else scope.launch { saving = true; try { created = repository.runRequest(created!!.id) } catch (e: Exception) { error = e.message ?: "Pipeline could not start" } finally { saving = false } }
                     }, colors = ButtonDefaults.buttonColors(containerColor = forgeInk)) { Text(if (saving) "Starting…" else "Start pipeline", color = Color.White) }
-                    TextButton(onClick = onCreated) { Text("View requests") }
+                    TextButton(onClick = onCreated) { Text("Back to project workspace") }
                 }
             }
         }
@@ -724,13 +749,12 @@ private fun ForgeCreateDataset(
             Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFEFB)), border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE5E2DA)), shape = RoundedCornerShape(14.dp)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(15.dp)) {
                     Text("Dataset requirements", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)
-                    Text("Project", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium)
-                    ExposedDropdownMenuBox(expanded = projectMenu, onExpandedChange = { projectMenu = !projectMenu }) {
-                        OutlinedTextField(projects.firstOrNull { it.id == projectId }?.name ?: if (loading) "Loading projects…" else "Select a project",
-                            {}, Modifier.fillMaxWidth().menuAnchor(), readOnly = true, trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(projectMenu) })
-                        ExposedDropdownMenu(expanded = projectMenu, onDismissRequest = { projectMenu = false }) {
-                            projects.forEach { p -> DropdownMenuItem(text = { Text(p.name) }, onClick = { projectId = p.id; projectMenu = false }) }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Project", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium)
+                            Text(projects.firstOrNull { it.id == projectId }?.name ?: "Selected project", color = forgeMuted, style = MaterialTheme.typography.bodySmall)
                         }
+                        TextButton(onClick = { projectId = null; created = null; error = null }) { Text("Change project") }
                     }
                     Text("Domain", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium)
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
