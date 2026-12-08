@@ -942,7 +942,6 @@ private fun ForgeDiscovery(repository: DataForgeRepository, onError: (String) ->
     }
 }
 
-@Composable
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ForgeDatasets(
