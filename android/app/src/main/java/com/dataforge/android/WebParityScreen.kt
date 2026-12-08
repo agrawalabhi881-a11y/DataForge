@@ -1259,6 +1259,7 @@ private fun ForgeQualityReports(repository: DataForgeRepository, onError: (Strin
     var datasets by remember { mutableStateOf<List<Dataset>>(emptyList()) }
     var reports by remember { mutableStateOf<Map<Int, QualityReport?>>(emptyMap()) }
     var reportErrors by remember { mutableStateOf<Map<Int, String>>(emptyMap()) }
+    var expandedReportId by remember { mutableStateOf<Int?>(null) }
     var loading by remember { mutableStateOf(true) }
     var reload by remember { mutableIntStateOf(0) }
     LaunchedEffect(reload) {
@@ -1279,16 +1280,31 @@ private fun ForgeQualityReports(repository: DataForgeRepository, onError: (Strin
         items(datasets, key = { it.id }) { ds ->
             val report = reports[ds.id]
             val unavailable = reportErrors[ds.id]
+            val isDemo = report?.validation_results?.get("mock") == true
+            val expanded = expandedReportId == ds.id
             Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFEFB)), border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE5E2DA))) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) { Column(Modifier.weight(1f)) { Text(ds.name, fontWeight = FontWeight.SemiBold); Text("Dataset #" + ds.id + " · " + ds.quality_status, color = forgeMuted, style = MaterialTheme.typography.labelSmall) }; Text(if (report == null) "Unavailable" else "Report available", color = if (report == null) Color(0xFFB45A36) else Color(0xFF0F805C), style = MaterialTheme.typography.labelSmall) }
+                    Row(verticalAlignment = Alignment.CenterVertically) { Column(Modifier.weight(1f)) { Text(ds.name, fontWeight = FontWeight.SemiBold); Text("Dataset #" + ds.id + " · " + ds.quality_status, color = forgeMuted, style = MaterialTheme.typography.labelSmall) }; Text(if (report == null) "Unavailable" else if (isDemo) "Demo metrics" else "Report available", color = if (report == null) Color(0xFFB45A36) else Color(0xFF0F805C), style = MaterialTheme.typography.labelSmall) }
                     if (report != null) {
                         listOf("Completeness" to report.completeness_score, "Validity" to report.validity_score, "Uniqueness" to report.uniqueness_score, "Consistency" to report.consistency_score).forEach { metric ->
                             Row(verticalAlignment = Alignment.CenterVertically) { Text(metric.first, Modifier.width(110.dp), style = MaterialTheme.typography.bodySmall, color = forgeMuted); val score = metric.second; Text(if (score == null) "Not reported" else "" + (score * 100).toInt() + "%", style = MaterialTheme.typography.labelMedium) }
                             LinearProgressIndicator(progress = { (metric.second ?: 0.0).toFloat().coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().height(5.dp), color = Color(0xFF0F9D6B), trackColor = Color(0xFFECEAE3))
                         }
+                        if (isDemo) {
+                            Text("These values are marked as demo metrics by the backend and are not verified measurements of this dataset.", color = Color(0xFF9A5B20), style = MaterialTheme.typography.bodySmall)
+                        }
                         Text("Warnings: " + report.warnings.size, color = forgeMuted, style = MaterialTheme.typography.labelSmall)
-                        Text("Source: backend quality report", color = forgeMuted, style = MaterialTheme.typography.labelSmall)
+                        report.warnings.forEach { warning -> Text("• " + warning.toString(), color = forgeMuted, style = MaterialTheme.typography.bodySmall) }
+                        TextButton(onClick = { expandedReportId = if (expanded) null else ds.id }) { Text(if (expanded) "Hide report details" else "View report details") }
+                        if (expanded) {
+                            HorizontalDivider(color = Color(0xFFE7E5DF))
+                            Text("Report ID: ${report.id}", style = MaterialTheme.typography.bodySmall)
+                            Text("Generated: ${report.created_at}", style = MaterialTheme.typography.bodySmall)
+                            report.report_location?.let { Text("Report location: $it", style = MaterialTheme.typography.bodySmall) }
+                            report.validation_results.forEach { (key, value) ->
+                                Text(key.replace('_', ' ') + ": " + (value?.toString() ?: "—"), color = forgeMuted, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
                     } else Text(unavailable ?: "No quality report has been generated for this dataset yet.", color = forgeMuted, style = MaterialTheme.typography.bodySmall)
                 }
             }
@@ -1328,7 +1344,7 @@ private fun ForgeDatasetIntelligence(repository: DataForgeRepository, onError: (
                     Text("Choose two different datasets to compare their actual stored records.", color = forgeMuted, style = MaterialTheme.typography.bodySmall)
                     datasets.forEach { ds -> Row(verticalAlignment = Alignment.CenterVertically) { RadioButton(leftId == ds.id, { leftId = ds.id; comparison = null }); Text("A · " + ds.name) } }
                     datasets.forEach { ds -> Row(verticalAlignment = Alignment.CenterVertically) { RadioButton(rightId == ds.id, { rightId = ds.id; comparison = null }); Text("B · " + ds.name) } }
-                    Button(enabled = leftId != null && rightId != null && leftId != rightId && !busy, onClick = { busy = true; comparison = null; kotlinx.coroutines.MainScope().launch { try { comparison = repository.compare(leftId!!, rightId!!) } catch (e: Exception) { onError(e.message ?: "Comparison failed") } finally { busy = false } } }, colors = ButtonDefaults.buttonColors(containerColor = forgeInk)) { Text("Compare datasets", color = Color.White) }
+                    Button(enabled = leftId != null && rightId != null && leftId != rightId && !busy, onClick = { busy = true; comparison = null; scope.launch { try { comparison = repository.compare(leftId!!, rightId!!) } catch (e: Exception) { onError(e.message ?: "Comparison failed") } finally { busy = false } } }, colors = ButtonDefaults.buttonColors(containerColor = forgeInk)) { Text("Compare datasets", color = Color.White) }
                     comparison?.let { result -> result.forEach { (key, value) -> Column { Text(key.replace('_', ' '), fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodySmall); Text(value?.toString() ?: "—", color = forgeMuted, style = MaterialTheme.typography.bodySmall) } } }
                 }
             }
