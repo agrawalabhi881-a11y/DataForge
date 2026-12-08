@@ -195,7 +195,7 @@ fun WebParityScreen(repository: DataForgeRepository, user: User, onSignOut: susp
                     ForgePage.DATASET_DETAIL -> selectedDatasetId?.let { id -> ForgeDatasetDetail(repository, id, onBack = { page = ForgePage.DATASETS }, onError = { globalError = it }) } ?: ForgeDatasets(repository, onOpenDataset = { selectedDatasetId = it.id; page = ForgePage.DATASET_DETAIL }, onError = { globalError = it })
                     ForgePage.QUALITY -> ForgeQualityReports(repository, onError = { globalError = it })
                     ForgePage.INTELLIGENCE -> ForgeIntelligenceParity(repository, onError = { globalError = it })
-                    ForgePage.EXPORTS -> ForgeExports(repository, onError = { globalError = it })
+                    ForgePage.EXPORTS -> ForgeExportsParity(repository, onError = { globalError = it })
                     ForgePage.DICTIONARY -> ForgeDictionaryParity(repository, onError = { globalError = it })
                     ForgePage.ABOUT -> ForgeAboutParity()
                     ForgePage.FEEDBACK -> ForgeFeedbackParity()
