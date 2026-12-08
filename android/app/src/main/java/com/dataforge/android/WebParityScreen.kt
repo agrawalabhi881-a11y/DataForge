@@ -1,6 +1,7 @@
 package com.dataforge.android
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -13,6 +14,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.dataforge.android.data.*
@@ -199,12 +203,85 @@ private fun ForgePageHeader(title: String, subtitle: String) {
 
 @Composable
 private fun ForgeMetric(label: String, value: String, modifier: Modifier = Modifier) {
-    Card(modifier, colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFEFB)),
-        shape = RoundedCornerShape(12.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE5E2DA))) {
-        Column(Modifier.padding(14.dp)) {
-            Text(label, style = MaterialTheme.typography.labelMedium, color = forgeMuted)
-            Spacer(Modifier.height(8.dp))
-            Text(value, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = forgeInk)
+    Row(modifier.heightIn(min = 76.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.width(3.dp).height(64.dp).background(forgeInk))
+        Spacer(Modifier.width(14.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Text(label.uppercase(), style = MaterialTheme.typography.labelMedium,
+                color = forgeMuted, letterSpacing = androidx.compose.ui.unit.TextUnit.Unspecified)
+            Text(value, style = MaterialTheme.typography.headlineLarge,
+                fontWeight = FontWeight.Bold, color = forgeInk)
+        }
+    }
+}
+
+@Composable
+private fun DatasetSourceDonut(real: Int, synthetic: Int, mixed: Int) {
+    val total = (real + synthetic + mixed).coerceAtLeast(1)
+    Box(Modifier.fillMaxWidth().height(220.dp), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.size(190.dp)) {
+            val stroke = 28.dp.toPx()
+            val colors = listOf(forgeInk, Color(0xFFB6F23C), Color(0xFF0F9D6B))
+            val values = listOf(real, synthetic, mixed)
+            var angle = -90f
+            values.forEachIndexed { index, value ->
+                if (value > 0) {
+                    val sweep = value.toFloat() / total * 360f
+                    drawArc(colors[index], angle, sweep, false,
+                        style = Stroke(width = stroke, cap = StrokeCap.Butt))
+                    angle += sweep
+                }
+            }
+            if (values.all { it == 0 }) {
+                drawArc(Color(0xFFE7E6E1), 0f, 360f, false, style = Stroke(width = stroke))
+            }
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text((real + synthetic + mixed).toString(), style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Bold, color = forgeInk)
+            Text("Datasets", style = MaterialTheme.typography.labelSmall, color = forgeMuted)
+        }
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+        listOf("Real" to real, "Synthetic" to synthetic, "Mixed" to mixed).forEachIndexed { index, item ->
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Box(Modifier.size(8.dp).background(listOf(forgeInk, Color(0xFFB6F23C), Color(0xFF0F9D6B))[index], RoundedCornerShape(4.dp)))
+                Text("${item.first} ${item.second}", style = MaterialTheme.typography.labelSmall, color = forgeMuted)
+            }
+        }
+    }
+}
+
+@Composable
+private fun RequestStatusChart(values: List<Pair<String, Int>>) {
+    val maxValue = (values.maxOfOrNull { it.second } ?: 0).coerceAtLeast(1)
+    Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
+        Canvas(Modifier.fillMaxWidth().height(170.dp)) {
+            val chartBottom = size.height - 8.dp.toPx()
+            val chartTop = 8.dp.toPx()
+            val chartHeight = chartBottom - chartTop
+            (0..3).forEach { step ->
+                val y = chartBottom - chartHeight * step / 3f
+                drawLine(Color(0xFFE7E5DF), Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
+            }
+            val slot = size.width / values.size
+            values.forEachIndexed { index, item ->
+                val barHeight = chartHeight * item.second / maxValue.toFloat()
+                val left = slot * index + slot * .28f
+                val width = slot * .44f
+                if (item.second > 0) {
+                    drawRoundRect(forgeInk, Offset(left, chartBottom - barHeight),
+                        androidx.compose.ui.geometry.Size(width, barHeight), cornerRadius = androidx.compose.ui.geometry.CornerRadius(5.dp.toPx()))
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            values.forEach { (label, count) ->
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(count.toString(), style = MaterialTheme.typography.labelMedium, color = forgeInk)
+                    Text(label, style = MaterialTheme.typography.labelSmall, color = forgeMuted, maxLines = 1)
+                }
+            }
         }
     }
 }
@@ -271,13 +348,13 @@ private fun ForgeDashboard(repository: DataForgeRepository, user: User, onError:
         }
         stats?.let { s ->
             item {
-                Column(Modifier.padding(horizontal = 16.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.padding(horizontal = 18.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
                         ForgeMetric("Total datasets", totalDatasets.toString(), Modifier.weight(1f))
                         ForgeMetric("Processing requests", processingRequests.toString(), Modifier.weight(1f))
                     }
-                    Spacer(Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Spacer(Modifier.height(24.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
                         ForgeMetric("Dataset records", "%,d".format(s.total_dataset_records), Modifier.weight(1f))
                         ForgeMetric("Exports", s.exports.toString(), Modifier.weight(1f))
                     }
@@ -285,76 +362,24 @@ private fun ForgeDashboard(repository: DataForgeRepository, user: User, onError:
             }
             item { ForgeSectionTitle("Dataset sources") }
             item {
-                Card(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                     colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFEFB)),
-                    shape = RoundedCornerShape(12.dp),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE5E2DA))
-                ) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        sourceStates.forEachIndexed { index, source ->
-                            val count = s.datasets[source] ?: 0
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(source.replaceFirstChar { it.uppercase() }, Modifier.width(88.dp),
-                                    style = MaterialTheme.typography.bodySmall, color = forgeMuted)
-                                Box(Modifier.weight(1f).height(9.dp)
-                                    .background(Color(0xFFF0EEE8), RoundedCornerShape(8.dp))) {
-                                    Box(Modifier.fillMaxWidth(count.toFloat() / maxSourceCount)
-                                        .fillMaxHeight()
-                                        .background(
-                                            when (index) {
-                                                0 -> forgeInk
-                                                1 -> forgeLime
-                                                else -> Color(0xFF0F9D6B)
-                                            }, RoundedCornerShape(8.dp)
-                                        ))
-                                }
-                                Text(count.toString(), Modifier.width(32.dp),
-                                    style = MaterialTheme.typography.labelMedium, color = forgeInk,
-                                    textAlign = androidx.compose.ui.text.style.TextAlign.End)
-                            }
-                        }
-                        if (totalDatasets == 0) Text("No datasets available yet.",
-                            color = forgeMuted, style = MaterialTheme.typography.bodySmall)
+                    shape = RoundedCornerShape(10.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE5E2DA))) {
+                    Column(Modifier.padding(16.dp)) {
+                        DatasetSourceDonut(s.datasets["real"] ?: 0, s.datasets["synthetic"] ?: 0, s.datasets["mixed"] ?: 0)
                     }
                 }
             }
             item { ForgeSectionTitle("Request statuses") }
             item {
-                Card(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                     colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFEFB)),
-                    shape = RoundedCornerShape(12.dp),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE5E2DA))
-                ) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
-                        requestStates.forEach { state ->
-                            val count = s.requests[state] ?: 0
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(state.replaceFirstChar { it.uppercase() }, Modifier.width(100.dp),
-                                    style = MaterialTheme.typography.bodySmall, color = forgeMuted)
-                                Box(Modifier.weight(1f).height(9.dp)
-                                    .background(Color(0xFFF0EEE8), RoundedCornerShape(8.dp))) {
-                                    Box(Modifier.fillMaxWidth(count.toFloat() / maxRequestCount)
-                                        .fillMaxHeight()
-                                        .background(
-                                            when (state) {
-                                                "completed" -> Color(0xFF0F9D6B)
-                                                "failed" -> Color(0xFFCF5B4B)
-                                                "processing" -> forgeLime
-                                                else -> forgeInk
-                                            }, RoundedCornerShape(8.dp)
-                                        ))
-                                }
-                                Text(count.toString(), Modifier.width(32.dp),
-                                    style = MaterialTheme.typography.labelMedium, color = forgeInk,
-                                    textAlign = androidx.compose.ui.text.style.TextAlign.End)
-                            }
-                        }
-                        if (requests.isEmpty() && requestStates.all { (s.requests[it] ?: 0) == 0 }) {
-                            Text("No requests available yet.", color = forgeMuted,
-                                style = MaterialTheme.typography.bodySmall)
-                        }
+                    shape = RoundedCornerShape(10.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE5E2DA))) {
+                    Column(Modifier.padding(16.dp)) {
+                        RequestStatusChart(listOf("Pending" to (s.requests["pending"] ?: 0),
+                            "Completed" to (s.requests["completed"] ?: 0), "Cancelled" to (s.requests["cancelled"] ?: 0)))
                     }
                 }
             }
