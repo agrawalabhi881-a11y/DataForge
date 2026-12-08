@@ -101,7 +101,7 @@ fun WebParityScreen(repository: DataForgeRepository, user: User, onSignOut: susp
                                 icon = {
                                     Icon(when(entry) {
                                         ForgePage.DASHBOARD -> Icons.Default.Dashboard
-                                        ForgePage.PROJECTS -> Icons.Default.Folder
+                                        ForgePage.PROJECTS, ForgePage.PROJECT_DETAIL -> Icons.Default.Folder
                                         ForgePage.CREATE -> Icons.Default.AddBox
                                         ForgePage.DISCOVERY -> Icons.Default.Search
                                         ForgePage.PIPELINES -> Icons.Default.AccountTree
@@ -592,12 +592,9 @@ private fun ForgeProjectDetails(
     LaunchedEffect(projectId, refresh) {
         loading = true
         try {
-            val (p, ds, rs) = kotlinx.coroutines.coroutineScope {
-                val a = kotlinx.coroutines.async { repository.project(projectId) }
-                val b = kotlinx.coroutines.async { repository.datasets(projectId = projectId) }
-                val c = kotlinx.coroutines.async { repository.requests(projectId = projectId) }
-                Triple(a.await(), b.await(), c.await())
-            }
+            val p = repository.project(projectId)
+            val ds = repository.datasets(projectId = projectId)
+            val rs = repository.requests(projectId = projectId)
             project = p; datasets = ds; requests = rs
         } catch (e: Exception) { onError(e.message ?: "Unable to load this project workspace") }
         finally { loading = false }

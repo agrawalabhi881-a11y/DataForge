@@ -16,6 +16,7 @@ class DataForgeRepository(private val api: DataForgeApi = ApiClient.api) {
     suspend fun dashboard() = api.dashboardStats()
 
     suspend fun projects() = api.projects()
+    suspend fun project(id: Int) = api.project(id)
     suspend fun createProject(name: String, description: String?) =
         api.createProject(ProjectCreate(name.trim(), description?.trim()?.ifBlank { null }))
     suspend fun updateProject(id: Int, name: String, description: String?, status: String) =
