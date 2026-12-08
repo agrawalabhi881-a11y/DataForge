@@ -34,7 +34,7 @@ import kotlinx.coroutines.launch
 private enum class ForgePage(val label: String, val group: String) {
     DASHBOARD("Dashboard", "Overview"),
     PROJECTS("Projects", "Workspace"),
-    PROJECT_DETAIL("Project workspace", "Workspace"),
+    PROJECT_DETAIL("Project", "Workspace"),
     CREATE("Create Dataset", "Workspace"),
     DISCOVERY("Data Discovery", "Workspace"),
     PIPELINES("Pipelines", "Workspace"),
@@ -541,7 +541,7 @@ private fun ForgeProjects(
                             Icon(Icons.Default.DeleteOutline, null, tint = Color(0xFFB5473C)); Text("Delete", color = Color(0xFFB5473C))
                         }
                         Button(onClick = { onOpenProject(p) }, colors = ButtonDefaults.buttonColors(containerColor = forgeInk), shape = RoundedCornerShape(8.dp)) {
-                            Text("Open workspace", color = Color.White)
+                            Text("Open project", color = Color.White)
                             Spacer(Modifier.width(4.dp)); Icon(Icons.Default.ArrowForward, null, tint = Color.White, modifier = Modifier.size(16.dp))
                         }
                     }
@@ -608,11 +608,11 @@ private fun ForgeProjectDetails(
                 IconButton(onClick = { refresh++ }) { Icon(Icons.Default.Refresh, "Refresh project") }
             }
         }
-        item { ForgePageHeader(p?.name ?: "Project workspace", p?.description?.takeIf { it.isNotBlank() } ?: "Project workspace and generated data overview") }
+        item { ForgePageHeader(p?.name ?: "Project overview", p?.description?.takeIf { it.isNotBlank() } ?: "Project overview and generated data overview") }
         item {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.End) {
                 Button(onClick = onCreateDataset, colors = ButtonDefaults.buttonColors(containerColor = forgeInk)) {
-                    Icon(Icons.Default.Add, null, tint = Color.White); Spacer(Modifier.width(6.dp)); Text("New dataset request", color = Color.White)
+                    Icon(Icons.Default.Add, null, tint = Color.White); Spacer(Modifier.width(6.dp)); Text("Create dataset", color = Color.White)
                 }
             }
         }
@@ -693,7 +693,7 @@ private fun ForgeCreateDataset(
         Triple("synthetic_only", "Synthetic Only", "Generate synthetic records without acquiring real datasets."),
         Triple("real_plus_synthetic", "Mixed Data", "Combine real and synthetic records to meet the target.")
     )
-    // Start dataset creation with project selection. Project workspaces pass an ID and skip this step.
+    // Start dataset creation with project selection. Project overviews pass an ID and skip this step.
     if (projectId == null) {
         LazyColumn(contentPadding = PaddingValues(bottom = 28.dp)) {
             item { ForgePageHeader("Create Dataset", "First, choose the project this dataset belongs to") }
@@ -743,7 +743,7 @@ private fun ForgeCreateDataset(
                         if (prefs.getBoolean("confirm_before_run", true)) confirmRun = true
                         else scope.launch { saving = true; try { created = repository.runRequest(created!!.id) } catch (e: Exception) { error = e.message ?: "Pipeline could not start" } finally { saving = false } }
                     }, colors = ButtonDefaults.buttonColors(containerColor = forgeInk)) { Text(if (saving) "Starting…" else "Start pipeline", color = Color.White) }
-                    TextButton(onClick = onCreated) { Text("Back to project workspace") }
+                    TextButton(onClick = onCreated) { Text("Back to project") }
                 }
             }
         }
