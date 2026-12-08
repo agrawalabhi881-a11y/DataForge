@@ -30,6 +30,8 @@ import java.io.File
 import java.io.FileOutputStream
 import com.dataforge.android.data.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 
 private enum class ForgePage(val label: String, val group: String) {
     DASHBOARD("Dashboard", "Overview"),
@@ -1379,9 +1381,9 @@ private fun ForgeGlobalSearch(
         } else {
             loading = true
             try {
-                val (allProjects, allDatasets) = kotlinx.coroutines.coroutineScope {
-                    val projectResult = kotlinx.coroutines.async { repository.projects() }
-                    val datasetResult = kotlinx.coroutines.async { repository.datasets() }
+                val (allProjects, allDatasets) = coroutineScope {
+                    val projectResult = async { repository.projects() }
+                    val datasetResult = async { repository.datasets() }
                     projectResult.await() to datasetResult.await()
                 }
                 projects = allProjects.filter { it.name.contains(q, true) || it.description.orEmpty().contains(q, true) || it.status.contains(q, true) }.take(10)
