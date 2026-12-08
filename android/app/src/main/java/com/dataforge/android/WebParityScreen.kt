@@ -48,7 +48,11 @@ fun WebParityScreen(repository: DataForgeRepository, user: User, onSignOut: susp
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     var globalError by remember { mutableStateOf<String?>(null) }
-    val groups = ForgePage.entries.groupBy { it.group }
+    // The website keeps the five primary workspace destinations in bottom navigation.
+    // Its drawer is reserved for secondary management, reference, and system pages.
+    val groups = ForgePage.entries
+        .filter { it.group in setOf("Data Management", "Reference", "System") }
+        .groupBy { it.group }
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
@@ -148,7 +152,7 @@ fun WebParityScreen(repository: DataForgeRepository, user: User, onSignOut: susp
                                 ForgePage.DISCOVERY -> Icons.Default.Search
                                 else -> Icons.Default.Storage
                             }, contentDescription = item.label) },
-                            label = { Text(item.label, maxLines = 1) },
+                            label = { Text(if (item == ForgePage.DISCOVERY) "Data" else item.label, maxLines = 1) },
                             colors = NavigationBarItemDefaults.colors(selectedIconColor = forgeInk,
                                 selectedTextColor = forgeInk, indicatorColor = forgeLime.copy(alpha = .65f))
                         )
