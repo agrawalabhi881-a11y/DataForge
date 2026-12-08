@@ -19,6 +19,9 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalContext
+import android.content.Intent
+import android.net.Uri
 import com.dataforge.android.data.*
 import kotlinx.coroutines.launch
 
@@ -174,16 +177,17 @@ fun WebParityScreen(repository: DataForgeRepository, user: User, onSignOut: susp
                 when(page) {
                     ForgePage.DASHBOARD -> ForgeDashboard(repository, user, onError = { globalError = it })
                     ForgePage.PROJECTS -> ForgeProjects(repository, onError = { globalError = it })
-                    ForgePage.CREATE, ForgePage.REQUESTS, ForgePage.PIPELINES ->
-                        ForgeRequests(repository, createOnly = page == ForgePage.CREATE, onError = { globalError = it })
+                    ForgePage.CREATE -> ForgeRequests(repository, createOnly = true, onError = { globalError = it })
+                    ForgePage.REQUESTS -> ForgeRequests(repository, createOnly = false, onError = { globalError = it })
+                    ForgePage.PIPELINES -> ForgePipelines(repository, onError = { globalError = it })
                     ForgePage.DISCOVERY -> ForgeDiscovery(repository, onError = { globalError = it })
                     ForgePage.DATASETS, ForgePage.QUALITY, ForgePage.INTELLIGENCE, ForgePage.EXPORTS ->
                         ForgeDatasets(repository, mode = page, onError = { globalError = it })
                     ForgePage.DICTIONARY -> ForgeInfoPage("Data Dictionary", "Dataset field definitions and schema reference", "Schema details are available from each dataset's API-backed record. Select Datasets to inspect a dataset's registered features.")
                     ForgePage.ABOUT -> ForgeInfoPage("About DataForge", "AI-powered data collection and intelligent data generation", "Discover sources, validate real records, identify data gaps, and generate only the missing data with provenance tracking.")
                     ForgePage.FEEDBACK -> ForgeInfoPage("Feedback", "Help improve DataForge", "Feedback submission is not exposed by the connected backend API yet.")
-                    ForgePage.SETTINGS -> ForgeSettings(user, onSignOut)
-                    ForgePage.ACCOUNT -> ForgeSettings(user, onSignOut)
+                    ForgePage.SETTINGS -> ForgeSettings(user)
+                    ForgePage.ACCOUNT -> ForgeAccount(user, onSignOut)
                 }
             }
         }
@@ -691,6 +695,49 @@ private fun ForgeDatasets(repository: DataForgeRepository, mode: ForgePage, onEr
 }
 
 @Composable
+private fun ForgePipelines(repository: DataForgeRepository, onError: (String) -> Unit) {
+    var requests by remember { mutableStateOf<List<DatasetRequest>>(emptyList()) }
+    var stages by remember { mutableStateOf<Map<Int, List<PipelineStage>>>(emptyMap()) }
+    var loading by remember { mutableStateOf(true) }
+    var reload by remember { mutableIntStateOf(0) }
+    LaunchedEffect(reload) {
+        loading = true
+        try {
+            val rows = repository.requests()
+            requests = rows
+            stages = rows.associate { req -> req.id to repository.requestStages(req.id) }
+        } catch (e: Exception) { onError(e.message ?: "Unable to load pipeline requests and stages") }
+        finally { loading = false }
+    }
+    LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
+        item { ForgePageHeader("Pipeline Monitoring", "Inspect real pipeline stages and status for each dataset request") }
+        item { Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp), horizontalArrangement = Arrangement.End) { TextButton(onClick = { reload++ }) { Icon(Icons.Default.Refresh, null); Text("Refresh") } } }
+        if (loading) item { LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 18.dp)) }
+        if (!loading && requests.isEmpty()) item { ForgeEmpty("No pipeline requests. Create a dataset request to see its processing stages here.") }
+        items(requests, key = { it.id }) { req ->
+            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFEFB)), border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE5E2DA))) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) { Text("Request #" + req.id + " · " + req.domain, fontWeight = FontWeight.SemiBold); Text(req.record_count.toString() + " records · " + req.requirements, color = forgeMuted, style = MaterialTheme.typography.bodySmall, maxLines = 3) }
+                        Surface(color = Color(0xFFECEAE3), shape = RoundedCornerShape(16.dp)) { Text(req.status, Modifier.padding(horizontal = 10.dp, vertical = 5.dp), style = MaterialTheme.typography.labelSmall) }
+                    }
+                    HorizontalDivider(color = Color(0xFFE7E5DF))
+                    val rowStages = stages[req.id].orEmpty()
+                    if (rowStages.isEmpty()) Text("No stages recorded yet.", color = forgeMuted, style = MaterialTheme.typography.bodySmall)
+                    else rowStages.forEachIndexed { index, stage ->
+                        Row(verticalAlignment = Alignment.Top) {
+                            Surface(color = when (stage.status?.lowercase()) { "completed", "success", "passed" -> Color(0xFFE6F3D8); "failed", "error" -> Color(0xFFFFE7E2); "processing", "running" -> Color(0xFFE8F0FE); else -> Color(0xFFF0EEE8) }, shape = RoundedCornerShape(16.dp)) { Text((index + 1).toString(), Modifier.padding(horizontal = 9.dp, vertical = 4.dp), color = forgeInk) }
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) { Text((stage.stage ?: stage.name ?: "Stage " + (index + 1)).replace('_', ' '), fontWeight = FontWeight.Medium); Text(stage.status ?: "Status unavailable", color = forgeMuted, style = MaterialTheme.typography.labelSmall); stage.message?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodySmall) } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun ForgeGlobalSearch(repository: DataForgeRepository, query: String, onError: (String) -> Unit) {
     var projects by remember { mutableStateOf<List<Project>>(emptyList()) }
     var requests by remember { mutableStateOf<List<DatasetRequest>>(emptyList()) }
@@ -749,6 +796,7 @@ private fun ForgeDataDictionary(repository: DataForgeRepository, onError: (Strin
 
 @Composable
 private fun ForgeFeedbackPage() {
+    val context = LocalContext.current
     var category by remember { mutableStateOf("Bug report") }
     var message by remember { mutableStateOf("") }
     Column(Modifier.fillMaxSize().padding(18.dp)) {
@@ -758,8 +806,8 @@ private fun ForgeFeedbackPage() {
                 Text("Feedback form", fontWeight = FontWeight.SemiBold)
                 listOf("Bug report", "Feature request", "Usability", "Other").forEach { option -> Row(verticalAlignment = Alignment.CenterVertically) { RadioButton(selected = category == option, onClick = { category = option }); Text(option) } }
                 OutlinedTextField(message, { message = it }, Modifier.fillMaxWidth(), label = { Text("Describe your feedback") }, minLines = 4)
-                Text("Feedback submission is not currently provided by the connected backend API. Your text is not sent or stored from this screen.", color = forgeMuted, style = MaterialTheme.typography.bodySmall)
-                Button(onClick = { message = "" }, enabled = message.isNotBlank(), colors = ButtonDefaults.buttonColors(containerColor = forgeInk)) { Text("Clear draft", color = Color.White) }
+                Text("The website hosts feedback through Google Forms. Your draft here is not submitted or stored.", color = forgeMuted, style = MaterialTheme.typography.bodySmall)
+                Button(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://docs.google.com/forms/d/e/1FAIpQLSf47GTVNt98zaB6_qD5PeWjIhopeOakhqQdAHK4Ljj2Eq25EA/viewform"))) }, colors = ButtonDefaults.buttonColors(containerColor = forgeInk)) { Text("Open feedback form", color = Color.White) }
             }
         }
     }
@@ -776,7 +824,65 @@ private fun ForgeInfoPage(title:String,subtitle:String,body:String){
 }
 
 @Composable
-private fun ForgeSettings(user:User,onSignOut:suspend()->Unit){
+private fun ForgeAccount(user: User, onSignOut: suspend () -> Unit) {
+    val scope = rememberCoroutineScope()
+    Column(Modifier.fillMaxSize().padding(18.dp)) {
+        ForgePageHeader("Account", "Your signed-in DataForge identity")
+        Card(colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFEFB))) {
+            Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.size(54.dp).background(forgeInk, RoundedCornerShape(50)), Alignment.Center) { Text(user.name.take(2).uppercase(), color = Color.White, fontWeight = FontWeight.Bold) }
+                Text(user.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text(user.email, color = forgeMuted)
+                Text("Account ID: " + user.id, style = MaterialTheme.typography.labelSmall, color = forgeMuted)
+                Text("Your account is managed through Google sign-in. Your Android and web workspace share the same DataForge account.", style = MaterialTheme.typography.bodySmall, color = forgeMuted)
+                Spacer(Modifier.height(8.dp))
+                Button(onClick = { scope.launch { onSignOut() } }, colors = ButtonDefaults.buttonColors(containerColor = forgeInk)) { Text("Sign out", color = Color.White) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ForgeSettings(user: User) {
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("dataforge_workspace_preferences", android.content.Context.MODE_PRIVATE) }
+    var strategy by remember { mutableStateOf(prefs.getString("default_strategy", "adaptive") ?: "adaptive") }
+    var format by remember { mutableStateOf(prefs.getString("default_format", "csv") ?: "csv") }
+    var confirmRun by remember { mutableStateOf(prefs.getBoolean("confirm_before_run", true)) }
+    Column(Modifier.fillMaxSize().padding(18.dp)) {
+        ForgePageHeader("Settings", "Manage local workspace defaults")
+        Card(colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFEFB))) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Account", fontWeight = FontWeight.SemiBold)
+                Text(user.name, fontWeight = FontWeight.Medium)
+                Text(user.email, color = forgeMuted, style = MaterialTheme.typography.bodySmall)
+                Text("Your account is managed by the configured sign-in provider.", color = forgeMuted, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        Card(colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFEFB))) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Dataset creation defaults", fontWeight = FontWeight.SemiBold)
+                Text("These preferences are stored on this device and preselect options for new requests.", color = forgeMuted, style = MaterialTheme.typography.bodySmall)
+                Text("Default generation strategy", style = MaterialTheme.typography.labelLarge)
+                listOf("adaptive" to "Adaptive", "real_only" to "Real data only", "synthetic_only" to "Synthetic only", "real_plus_synthetic" to "Mixed data").forEach { option -> Row(verticalAlignment = Alignment.CenterVertically) { RadioButton(strategy == option.first, { strategy = option.first; prefs.edit().putString("default_strategy", strategy).apply() }); Text(option.second) } }
+                Text("Default output format", style = MaterialTheme.typography.labelLarge)
+                listOf("csv", "json", "jsonl", "parquet", "xlsx").forEach { option -> Row(verticalAlignment = Alignment.CenterVertically) { RadioButton(format == option, { format = option; prefs.edit().putString("default_format", format).apply() }); Text(option.uppercase()) } }
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        Card(colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFEFB))) {
+            Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) { Text("Pipeline safety", fontWeight = FontWeight.SemiBold); Text("Confirm before starting a pipeline", color = forgeMuted, style = MaterialTheme.typography.bodySmall) }
+                Switch(checked = confirmRun, onCheckedChange = { confirmRun = it; prefs.edit().putBoolean("confirm_before_run", it).apply() })
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Text("API connection", fontWeight = FontWeight.SemiBold)
+        Text("Connected to the shared DataForge backend. Backend connection details are managed by deployment and cannot be edited here.", color = forgeMuted, style = MaterialTheme.typography.bodySmall)
+    }
+}
+
     val scope=rememberCoroutineScope()
     Column(Modifier.fillMaxSize().padding(18.dp)){
         ForgePageHeader("Account & settings","Your DataForge identity and session")
