@@ -20,6 +20,14 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.Context
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import android.content.Intent
 import android.net.Uri
 import android.content.ContentValues
@@ -1220,6 +1228,50 @@ private fun ForgeExports(repository: DataForgeRepository, onError: (String) -> U
     var busy by remember { mutableStateOf<Int?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var reload by remember { mutableIntStateOf(0) }
+    var pendingDownloadNotification by remember { mutableStateOf<Pair<String, Int>?>(null) }
+
+    fun postDownloadNotification(fileName: String, exportId: Int) {
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val channelId = "dataforge_downloads"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            manager.createNotificationChannel(
+                NotificationChannel(channelId, "Dataset downloads", NotificationManager.IMPORTANCE_DEFAULT)
+            )
+        }
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(context, channelId)
+        } else {
+            Notification.Builder(context)
+        }
+        manager.notify(
+            exportId,
+            builder.setSmallIcon(android.R.drawable.stat_sys_download_done)
+                .setContentTitle("Dataset downloaded")
+                .setContentText("$fileName saved to Downloads/DataForge")
+                .setAutoCancel(true)
+                .build()
+        )
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val pending = pendingDownloadNotification
+        if (granted && pending != null) postDownloadNotification(pending.first, pending.second)
+        pendingDownloadNotification = null
+    }
+
+    fun notifyDownloadCompleted(fileName: String, exportId: Int) {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            pendingDownloadNotification = fileName to exportId
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            postDownloadNotification(fileName, exportId)
+        }
+    }
+
     LaunchedEffect(reload) {
         loading = true; error = null
         try { val ds = repository.datasets(); rows = ds.map { it to repository.exports(it.id) } }
@@ -1253,6 +1305,7 @@ private fun ForgeExports(repository: DataForgeRepository, onError: (String) -> U
                                     val done = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }; context.contentResolver.update(uri, done, null, null)
                                 } else { val dir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "DataForge"); dir.mkdirs(); FileOutputStream(File(dir, fileName)).use { output -> body.byteStream().use { input -> input.copyTo(output) } } }
                                 error = "Saved " + fileName + " to Downloads/DataForge"
+                                notifyDownloadCompleted(fileName, ex.id)
                             } catch (e: Exception) { error = e.message ?: "Download failed" } finally { busy = null } } }) { Text("Download") }
                         }
                     }

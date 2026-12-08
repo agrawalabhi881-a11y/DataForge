@@ -34,7 +34,7 @@ export default function Exports() {
   return <>
     <PageHeader title="Exports" description="Create and review export records for validated datasets." />
     {loading ? <p className="py-8 text-center text-sm text-muted">Loading exports...</p>
-      : error && rows.length === 0 ? <div role="alert" className="rounded border border-danger/30 p-4 text-sm">{error}<button onClick={()=>{setLoading(true);void load()}} className="ml-2 underline">Retry</button></div>
+      : error && rows.length === 0 ? <div role="alert" className="rounded border border-danger/30 p-4 text-sm">{error}</div>
       : rows.length === 0 ? <div className="rounded-md border border-line bg-surface p-10 text-center"><h2 className="font-semibold">No datasets available</h2><p className="mt-2 text-sm text-muted">Create a dataset before requesting an export.</p></div>
       : <div className="space-y-4">{error && <p role="alert" className="text-sm text-danger">{error}</p>}{rows.map(({dataset,exports:items})=><section key={dataset.id} className="overflow-hidden rounded-md border border-line bg-surface">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line p-4"><div><h2 className="font-medium">{dataset.name}</h2><p className="text-xs text-muted">{dataset.dataset_code ?? `Dataset #${dataset.id}`} · {dataset.quality_status}</p></div><div className="flex flex-wrap gap-2">{formats.map(format=><button key={format} disabled={busy===dataset.id || dataset.quality_status!=='validated'} onClick={()=>void create(dataset.id,format)} className="rounded border border-line px-2 py-1.5 text-xs uppercase disabled:opacity-40">{busy===dataset.id?'Working...':format}</button>)}</div></div>
