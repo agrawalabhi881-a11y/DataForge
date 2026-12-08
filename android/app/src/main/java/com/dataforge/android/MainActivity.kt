@@ -7,6 +7,11 @@ import android.util.Base64
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
@@ -191,36 +196,109 @@ private fun DataForgeRoot(
             }
         ) { padding ->
             Column(
-                Modifier.fillMaxSize().padding(padding).padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
+                Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .background(Color(0xFFF5F4EF))
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 22.dp, vertical = 18.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Icon(
-                    Icons.Default.Lock,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(52.dp)
-                )
-                Spacer(Modifier.height(16.dp))
-                Text("Welcome to DataForge", style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(12.dp))
-                if (loading) CircularProgressIndicator()
-                Text(message, style = MaterialTheme.typography.bodyMedium)
-                Spacer(Modifier.height(16.dp))
-                Button(enabled = !loading, onClick = onStartLogin) {
-                    Text("Continue with Google")
+                Spacer(Modifier.height(22.dp))
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(28.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFEFB)),
+                    border = BorderStroke(1.dp, Color(0xFFE6E3DA)),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                ) {
+                    Column(
+                        Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 28.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Box(
+                            Modifier.size(76.dp).background(Color(0xFFE9F8C9), RoundedCornerShape(23.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("D", color = Color(0xFF25351A), style = MaterialTheme.typography.headlineLarge,
+                                fontWeight = FontWeight.ExtraBold)
+                        }
+                        Spacer(Modifier.height(22.dp))
+                        Text("Welcome to DataForge", style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold, color = Color(0xFF1C1D1A))
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "Your intelligent workspace for discovering, validating and generating datasets.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color(0xFF70716B),
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                        )
+                        Spacer(Modifier.height(22.dp))
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            color = if (loading) Color(0xFFF1F2EC) else if (message == "Signed out" || message.startsWith("Sign in")) Color(0xFFF1F2EC) else Color(0xFFFFF0E9),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Row(
+                                Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                if (loading) CircularProgressIndicator(Modifier.size(17.dp), strokeWidth = 2.dp)
+                                else Icon(Icons.Default.Lock, null, tint = Color(0xFF5B8129), modifier = Modifier.size(17.dp))
+                                Spacer(Modifier.width(9.dp))
+                                Text(
+                                    when {
+                                        loading -> "Connecting to your workspace…"
+                                        message == "Signed out" || message.startsWith("Sign in") -> "Sign in to continue to your workspace"
+                                        else -> message
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color(0xFF55574F)
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(22.dp))
+                        Button(
+                            enabled = !loading,
+                            onClick = onStartLogin,
+                            modifier = Modifier.fillMaxWidth().height(54.dp),
+                            shape = RoundedCornerShape(16.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF527D22))
+                        ) {
+                            Text("Continue with Google", fontWeight = FontWeight.SemiBold,
+                                style = MaterialTheme.typography.titleMedium)
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedButton(
+                            enabled = !loading,
+                            onClick = { refresh() },
+                            modifier = Modifier.fillMaxWidth().height(50.dp),
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, Color(0xFFD8D8D1))
+                        ) {
+                            Icon(Icons.Default.Refresh, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Retry connection")
+                        }
+                    }
                 }
-                Spacer(Modifier.height(8.dp))
-                OutlinedButton(enabled = !loading, onClick = { refresh() }) {
-                    Text("Retry connection")
+                Spacer(Modifier.height(18.dp))
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Default.Lock, null, tint = Color(0xFF77796F), modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(7.dp))
+                    Text(
+                        "Secure sign-in · Your website and app share the same account",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFF77796F),
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                    )
                 }
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    "Your Android app uses the same DataForge API and account as the website. Mobile credentials are encrypted on this device.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Spacer(Modifier.height(24.dp))
             }
         }
     }
