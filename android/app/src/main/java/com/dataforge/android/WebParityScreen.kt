@@ -790,8 +790,8 @@ private fun ForgeExports(repository: DataForgeRepository, onError: (String) -> U
                                 val fileName = "dataforge-export-" + ex.id + "." + ex.file_format
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                                     val values = ContentValues().apply { put(MediaStore.Downloads.DISPLAY_NAME, fileName); put(MediaStore.Downloads.MIME_TYPE, when (ex.file_format) { "json" -> "application/json"; "jsonl" -> "application/x-ndjson"; "parquet" -> "application/octet-stream"; "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"; else -> "text/csv" }); put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/DataForge"); put(MediaStore.Downloads.IS_PENDING, 1) }
-                                    val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: error("Could not create a Downloads file")
-                                    context.contentResolver.openOutputStream(uri).use { output -> if (output == null) error("Could not open Downloads file"); body.byteStream().use { input -> input.copyTo(output) } }
+                                    val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: throw IllegalStateException("Could not create a Downloads file")
+                                    context.contentResolver.openOutputStream(uri).use { output -> if (output == null) throw IllegalStateException("Could not open Downloads file"); body.byteStream().use { input -> input.copyTo(output) } }
                                     val done = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }; context.contentResolver.update(uri, done, null, null)
                                 } else { val dir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "DataForge"); dir.mkdirs(); FileOutputStream(File(dir, fileName)).use { output -> body.byteStream().use { input -> input.copyTo(output) } } }
                                 error = "Saved " + fileName + " to Downloads/DataForge"
