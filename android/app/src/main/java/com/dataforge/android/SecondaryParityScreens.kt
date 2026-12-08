@@ -320,7 +320,7 @@ fun ForgeExportsParity(repository:DataForgeRepository,onError:(String)->Unit){
                 DropdownMenu(menu,{menu=false}){listOf("" to "All statuses","pending" to "Pending","processing" to "Processing","completed" to "Completed","failed" to "Failed").forEach{o->DropdownMenuItem(text={Text(o.second)},onClick={status=o.first;menu=false})}}}
             Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text(allExports.size.toString()+" export record(s)",fontWeight=FontWeight.SemiBold);Text(allExports.count{it.status=="completed"}.toString()+" completed · "+allExports.count{it.status=="failed"}.toString()+" failed",style=MaterialTheme.typography.labelSmall,color=secMuted)};IconButton(onClick={refresh++}){Icon(Icons.Default.Refresh,"Refresh exports")}}
         }}
-        if(message!=null)item{SecCard{Text(message!!,color=Color(0xFFB42318),style=MaterialTheme.typography.bodySmall);TextButton(onClick={refresh++}){Text("Retry loading")}}}
+        if(message!=null)item{SecCard{Text(message!!,color=if(message!!.startsWith("Saved ")) Color(0xFF397A2B) else Color(0xFFB42318),style=MaterialTheme.typography.bodySmall)}}
         if(loading)item{LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal=18.dp))}
         if(!loading&&filtered.isEmpty())item{Text(if(rows.isEmpty())"No datasets are available. Create a dataset before requesting an export." else "No datasets or export records match this search.",Modifier.padding(22.dp),color=secMuted)}
         items(filtered,key={it.first.id}){(dataset,exports)->
