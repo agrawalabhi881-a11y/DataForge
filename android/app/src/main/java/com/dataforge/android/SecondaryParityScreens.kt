@@ -1,6 +1,12 @@
 package com.dataforge.android
 
 import android.content.Context
+import android.content.ContentValues
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import java.io.File
+import java.io.FileOutputStream
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
@@ -281,5 +287,86 @@ fun ForgeSettingsParity(user:User){
         item{SecCard{Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("Pipeline safety",fontWeight=FontWeight.SemiBold);Text("Confirm before starting a pending request.",style=MaterialTheme.typography.bodySmall,color=secMuted)};Switch(checked=confirm,onCheckedChange={confirm=it;saved=false})}}}
         item{SecCard{Text("Backend connection",fontWeight=FontWeight.SemiBold);Text("The app uses the shared DataForge backend. API base URL and server credentials are deployment-managed and cannot be changed here.",style=MaterialTheme.typography.bodySmall,color=secMuted);Surface(color=Color(0xFFE7F2DC),shape=RoundedCornerShape(20.dp)){Text("Shared backend · API managed",Modifier.padding(horizontal=10.dp,vertical=6.dp),style=MaterialTheme.typography.labelSmall,color=Color(0xFF416B20))}}}
         item{Column(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=8.dp)){Button(onClick={persist()},modifier=Modifier.fillMaxWidth(),colors=ButtonDefaults.buttonColors(containerColor=secInk)){Icon(Icons.Default.Save,null);Spacer(Modifier.width(8.dp));Text("Save preferences",color=Color.White)};if(saved)Text("Preferences saved on this device.",Modifier.padding(top=8.dp),color=Color(0xFF416B20),style=MaterialTheme.typography.bodySmall);Text("Preferences are stored locally on this device. They do not change server configuration or affect other users.",Modifier.padding(top=8.dp),style=MaterialTheme.typography.labelSmall,color=secMuted)}}
+    }
+}
+
+
+@Composable
+fun ForgeExportsParity(repository:DataForgeRepository,onError:(String)->Unit){
+    val context=LocalContext.current
+    val scope= rememberCoroutineScope()
+    var rows by remember{mutableStateOf<List<Pair<Dataset,List<DataExport>>>>(emptyList())}
+    var loading by remember{mutableStateOf(true)}
+    var busy by remember{mutableStateOf<Int?>(null)}
+    var message by remember{mutableStateOf<String?>(null)}
+    var query by remember{mutableStateOf("")}
+    var status by remember{mutableStateOf("")}
+    var refresh by remember{mutableIntStateOf(0)}
+    LaunchedEffect(refresh){
+        loading=true;message=null
+        try{val ds=repository.datasets();rows=ds.map{it to repository.exports(it.id)}}
+        catch(e:Exception){message=e.message ?: "Unable to load exports"}
+        finally{loading=false}
+    }
+    val filtered=rows.filter{(ds,ex)->query.isBlank()||ds.name.contains(query,true)||ds.dataset_code.orEmpty().contains(query,true)||ex.any{it.file_format.contains(query,true)||it.id.toString().contains(query)}}
+        .map{pair->pair.first to pair.second.filter{status.isBlank()||it.status.equals(status,true)}}
+    val allExports=rows.flatMap{it.second}
+    LazyColumn(contentPadding=PaddingValues(bottom=24.dp)){
+        item{SecHeader("Exports","Create, track and download export files generated from validated DataForge datasets.")}
+        item{SecCard{
+            OutlinedTextField(query,{query=it},Modifier.fillMaxWidth(),label={Text("Search datasets or export records")},leadingIcon={Icon(Icons.Default.Search,null)},singleLine=true)
+            var menu by remember{mutableStateOf(false)}
+            Box{OutlinedButton(onClick={menu=true},modifier=Modifier.fillMaxWidth()){Text(if(status.isBlank())"All export statuses" else status.replace('_',' '));Spacer(Modifier.weight(1f));Icon(Icons.Default.ArrowDropDown,null)}
+                DropdownMenu(menu,{menu=false}){listOf("" to "All statuses","pending" to "Pending","processing" to "Processing","completed" to "Completed","failed" to "Failed").forEach{o->DropdownMenuItem(text={Text(o.second)},onClick={status=o.first;menu=false})}}}
+            Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text(allExports.size.toString()+" export record(s)",fontWeight=FontWeight.SemiBold);Text(allExports.count{it.status=="completed"}.toString()+" completed · "+allExports.count{it.status=="failed"}.toString()+" failed",style=MaterialTheme.typography.labelSmall,color=secMuted)};IconButton(onClick={refresh++}){Icon(Icons.Default.Refresh,"Refresh exports")}}
+        }}
+        if(message!=null)item{SecCard{Text(message!!,color=Color(0xFFB42318),style=MaterialTheme.typography.bodySmall);TextButton(onClick={refresh++}){Text("Retry loading")}}}
+        if(loading)item{LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal=18.dp))}
+        if(!loading&&filtered.isEmpty())item{Text(if(rows.isEmpty())"No datasets are available. Create a dataset before requesting an export." else "No datasets or export records match this search.",Modifier.padding(22.dp),color=secMuted)}
+        items(filtered,key={it.first.id}){(dataset,exports)->
+            SecCard{
+                Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text(dataset.name,fontWeight=FontWeight.SemiBold);Text((dataset.dataset_code ?: "Dataset #"+dataset.id)+" · "+dataset.quality_status,style=MaterialTheme.typography.labelSmall,color=secMuted)};Text(dataset.record_count.toString()+" rows",style=MaterialTheme.typography.labelSmall,color=secMuted)}
+                Text("Create export",fontWeight=FontWeight.Medium,style=MaterialTheme.typography.labelMedium)
+                Row(horizontalArrangement=Arrangement.spacedBy(4.dp),modifier=Modifier.fillMaxWidth()){
+                    listOf("csv","json","jsonl","parquet","xlsx").forEach{format->
+                        FilterChip(selected=false,enabled=busy!=dataset.id&&dataset.quality_status=="validated",onClick={scope.launch{busy=dataset.id;message=null;try{repository.createExport(dataset.id,format);refresh++}catch(e:Exception){message=e.message ?: "Export creation failed"}finally{busy=null}}},label={Text(format.uppercase())})
+                    }
+                }
+                if(dataset.quality_status!="validated")Text("Exports are available only for validated datasets.",style=MaterialTheme.typography.labelSmall,color=secMuted)
+                if(exports.isEmpty())Text("No exports requested for this dataset.",style=MaterialTheme.typography.bodySmall,color=secMuted)
+                exports.forEach{ex->
+                    HorizontalDivider(color=secLine)
+                    Row(verticalAlignment=Alignment.CenterVertically){
+                        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)){
+                            Text(ex.file_format.uppercase()+" · Export #"+ex.id,fontWeight=FontWeight.Medium,style=MaterialTheme.typography.bodySmall)
+                            Text(ex.status.replace('_',' '),style=MaterialTheme.typography.labelSmall,color=when(ex.status){"completed"->Color(0xFF397A2B);"failed"->Color(0xFFB42318);else->secMuted})
+                            ex.error_message?.let{Text(it,style=MaterialTheme.typography.labelSmall,color=Color(0xFFB42318))}
+                            Text("Created "+ex.created_at.take(16).replace('T',' '),style=MaterialTheme.typography.labelSmall,color=secMuted)
+                        }
+                        if(ex.status=="completed")TextButton(enabled=busy!=ex.id,onClick={
+                            scope.launch{
+                                busy=ex.id;message=null
+                                try{
+                                    val body=repository.downloadExport(ex.id)
+                                    val name="dataforge-export-"+ex.id+"."+ex.file_format
+                                    if(Build.VERSION.SDK_INT>=Build.VERSION_CODES.Q){
+                                        val mime=when(ex.file_format){"json"->"application/json";"jsonl"->"application/x-ndjson";"xlsx"->"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";"parquet"->"application/octet-stream";else->"text/csv"}
+                                        val values=ContentValues().apply{put(MediaStore.Downloads.DISPLAY_NAME,name);put(MediaStore.Downloads.MIME_TYPE,mime);put(MediaStore.Downloads.RELATIVE_PATH,Environment.DIRECTORY_DOWNLOADS+"/DataForge");put(MediaStore.Downloads.IS_PENDING,1)}
+                                        val uri=context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,values) ?: error("Could not create Downloads file")
+                                        try{context.contentResolver.openOutputStream(uri).use{out->if(out==null)error("Could not open Downloads file");body.byteStream().use{input->input.copyTo(out)}};val done=ContentValues().apply{put(MediaStore.Downloads.IS_PENDING,0)};context.contentResolver.update(uri,done,null,null)}
+                                        catch(t:Throwable){context.contentResolver.delete(uri,null,null);throw t}
+                                    }else{
+                                        val dir=File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),"DataForge");dir.mkdirs()
+                                        FileOutputStream(File(dir,name)).use{out->body.byteStream().use{input->input.copyTo(out)}}
+                                    }
+                                    message="Saved "+name+" to Downloads/DataForge"
+                                }catch(e:Exception){message=e.message ?: "Download failed"}
+                                finally{busy=null}
+                            }
+                        }){Text("Download")}
+                    }
+                }
+            }
+        }
     }
 }
