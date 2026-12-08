@@ -530,13 +530,17 @@ private fun ForgeProjects(repository: DataForgeRepository, onError: (String) -> 
 @Composable
 private fun ForgeRequests(repository: DataForgeRepository, createOnly: Boolean, onError: (String) -> Unit) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("dataforge_workspace_preferences", android.content.Context.MODE_PRIVATE) }
     var projects by remember { mutableStateOf<List<Project>>(emptyList()) }
     var requests by remember { mutableStateOf<List<DatasetRequest>>(emptyList()) }
     var projectId by remember { mutableStateOf<Int?>(null) }
     var requirements by remember { mutableStateOf("") }
     var domain by remember { mutableStateOf("phishing") }
-    var count by remember { mutableStateOf("1000") }
-    var format by remember { mutableStateOf("csv") }
+    var count by remember { mutableStateOf("50000") }
+    var format by remember { mutableStateOf(prefs.getString("default_format", "csv") ?: "csv") }
+    var strategy by remember { mutableStateOf(prefs.getString("default_strategy", "adaptive") ?: "adaptive") }
+    var confirmRunDialog by remember { mutableStateOf<DatasetRequest?>(null) }
     var loading by remember { mutableStateOf(true) }
     var selectedStages by remember { mutableStateOf<Pair<Int, List<PipelineStage>>?>(null) }
     var loadingStagesFor by remember { mutableStateOf<Int?>(null) }
@@ -553,9 +557,12 @@ private fun ForgeRequests(repository: DataForgeRepository, createOnly: Boolean, 
                     OutlinedTextField(requirements,{requirements=it},Modifier.fillMaxWidth(),label={Text("Describe your dataset")},minLines=3)
                     OutlinedTextField(domain,{domain=it},Modifier.fillMaxWidth(),label={Text("Domain (phishing, attack_logs, vulnerable_code, user_behavior)")},singleLine=true)
                     OutlinedTextField(count,{count=it},Modifier.fillMaxWidth(),label={Text("Number of records")},singleLine=true)
-                    OutlinedTextField(format,{format=it},Modifier.fillMaxWidth(),label={Text("Output format")},singleLine=true)
-                    Button(enabled=projectId!=null && requirements.isNotBlank() && count.toLongOrNull()?.let{it>0}==true && domain in listOf("phishing","attack_logs","vulnerable_code","user_behavior"),
-                        onClick={scope.launch { try { repository.createRequest(DatasetRequestCreate(project_id=projectId!!,requirements=requirements.trim(),domain=domain,record_count=count.toLong(),output_format=format)); requirements=""; load() } catch(e:Exception){onError(e.message ?: "Request submission failed")} } },
+                    Text("Generation strategy", fontWeight = FontWeight.SemiBold)
+                    listOf("adaptive" to "Adaptive", "real_only" to "Real data only", "synthetic_only" to "Synthetic only", "real_plus_synthetic" to "Mixed data").forEach { option -> Row(verticalAlignment = Alignment.CenterVertically) { RadioButton(strategy == option.first, { strategy = option.first }); Text(option.second) } }
+                    Text("Output format", fontWeight = FontWeight.SemiBold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) { listOf("csv", "json", "jsonl", "parquet", "xlsx").forEach { option -> FilterChip(selected = format == option, onClick = { format = option }, label = { Text(option.uppercase()) }) } }
+                    Button(enabled=projectId!=null && requirements.isNotBlank() && count.toLongOrNull()?.let{it in 1..5000000}==true && domain in listOf("phishing","attack_logs","vulnerable_code","user_behavior"),
+                        onClick={scope.launch { try { repository.createRequest(DatasetRequestCreate(project_id=projectId!!,requirements=requirements.trim(),domain=domain,record_count=count.toLong(),output_format=format,strategy=strategy.takeUnless { it == "adaptive" })); requirements=""; load() } catch(e:Exception){onError(e.message ?: "Request submission failed")} } },
                         colors=ButtonDefaults.buttonColors(containerColor=forgeInk)) { Text("Submit request",color=Color.White) }
                 }
             }
@@ -568,7 +575,7 @@ private fun ForgeRequests(repository: DataForgeRepository, createOnly: Boolean, 
                     Text(req.requirements,color=forgeMuted,maxLines=3)
                     Text("${req.domain} • ${req.record_count} records • ${req.status}",style=MaterialTheme.typography.labelSmall)
                     Row {
-                        TextButton(enabled=req.status=="pending",onClick={scope.launch{try{repository.runRequest(req.id);load()}catch(e:Exception){onError(e.message ?: "Run failed")}}}){Text("Run pipeline")}
+                        TextButton(enabled=req.status=="pending",onClick={ if (prefs.getBoolean("confirm_before_run", true)) confirmRunDialog = req else scope.launch { try { repository.runRequest(req.id); load() } catch(e:Exception){onError(e.message ?: "Run failed")} } }){Text("Run pipeline")}
                         TextButton(enabled=req.status=="pending"||req.status=="processing",onClick={scope.launch{try{repository.cancelRequest(req.id);load()}catch(e:Exception){onError(e.message ?: "Cancel failed")}}}){Text("Cancel")}
                         TextButton(enabled=loadingStagesFor != req.id,onClick={scope.launch{loadingStagesFor=req.id;try{selectedStages=req.id to repository.requestStages(req.id)}catch(e:Exception){onError(e.message ?: "Stage lookup failed")}finally{loadingStagesFor=null}}}){Text(if(loadingStagesFor==req.id) "Loading…" else "Stages")}
                     }
@@ -576,6 +583,7 @@ private fun ForgeRequests(repository: DataForgeRepository, createOnly: Boolean, 
             }
         }
     }
+    confirmRunDialog?.let { req -> AlertDialog(onDismissRequest = { confirmRunDialog = null }, title = { Text("Start dataset pipeline?") }, text = { Text("This will begin processing Request #" + req.id + ".") }, confirmButton = { TextButton(onClick = { confirmRunDialog = null; scope.launch { try { repository.runRequest(req.id); load() } catch (e: Exception) { onError(e.message ?: "Run failed") } } }) { Text("Start pipeline") } }, dismissButton = { TextButton(onClick = { confirmRunDialog = null }) { Text("Cancel") } }) }
     selectedStages?.let { (requestId, stages) ->
         AlertDialog(
             onDismissRequest = { selectedStages = null },
