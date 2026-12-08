@@ -9,6 +9,7 @@ from app.models.export import Export
 from app.models.lineage import DatasetLineage
 from app.models.project import Project
 from app.models.quality_report import QualityReport
+from app.core.storage import resolve_storage_path, storage_root
 
 
 def list_datasets(
@@ -71,7 +72,7 @@ def create_export(db: Session, dataset: Dataset, file_format: str) -> Export:
     if not dataset.storage_uri:
         raise ExportSourceError("The dataset has no persisted artifact to export.")
 
-    source = Path(dataset.storage_uri)
+    source = resolve_storage_path(dataset.storage_uri)
     if not source.is_file():
         raise ExportSourceError(f"The persisted dataset file is missing: {source}")
 
@@ -90,7 +91,7 @@ def create_export(db: Session, dataset: Dataset, file_format: str) -> Export:
             raise ExportSourceError(f"Unsupported source dataset format: {source_format}")
         frame = readers[source_format](source)
 
-        export_root = Path("storage") / "exports"
+        export_root = storage_root() / "exports"
         export_root.mkdir(parents=True, exist_ok=True)
         export_path = export_root / f"{dataset.dataset_code or f'dataset_{dataset.id}'}.{file_format}"
         if file_format == "csv":
