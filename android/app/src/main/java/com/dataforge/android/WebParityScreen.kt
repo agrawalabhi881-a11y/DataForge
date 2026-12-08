@@ -155,7 +155,7 @@ fun WebParityScreen(repository: DataForgeRepository, user: User, onSignOut: susp
                     listOf(ForgePage.DASHBOARD, ForgePage.PROJECTS, ForgePage.CREATE, ForgePage.DISCOVERY, ForgePage.DATASETS).forEach { item ->
                         NavigationBarItem(
                             selected = page == item,
-                            onClick = { page = item; globalError = null },
+                            onClick = { if (item == ForgePage.CREATE) selectedProjectId = null; page = item; globalError = null },
                             icon = { Icon(when(item) {
                                 ForgePage.DASHBOARD -> Icons.Default.Dashboard
                                 ForgePage.PROJECTS -> Icons.Default.Folder
@@ -668,7 +668,6 @@ private fun ForgeCreateDataset(
     val scope = rememberCoroutineScope()
     var projects by remember { mutableStateOf<List<Project>>(emptyList()) }
     var projectId by remember { mutableStateOf(initialProjectId) }
-    var projectMenu by remember { mutableStateOf(false) }
     var domain by remember { mutableStateOf("phishing") }
     var count by remember { mutableStateOf("50000") }
     var requirements by remember { mutableStateOf("") }
