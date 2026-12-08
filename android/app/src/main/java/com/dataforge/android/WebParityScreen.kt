@@ -447,13 +447,25 @@ private fun ForgeDatasets(repository: DataForgeRepository, mode: ForgePage, onEr
     var loading by remember { mutableStateOf(true) }
     var detail by remember { mutableStateOf("Loading…") }
     var format by remember { mutableStateOf("csv") }
+    var search by remember { mutableStateOf("") }
+    var domainFilter by remember { mutableStateOf("") }
     suspend fun load(){loading=true;try{datasets=repository.datasets()}catch(e:Exception){onError(e.message ?: "Dataset load failed")}finally{loading=false}}
     LaunchedEffect(Unit){load()}
     LazyColumn(contentPadding=PaddingValues(bottom=20.dp)){
         item { ForgePageHeader(mode.label,when(mode){ForgePage.QUALITY->"Inspect dataset quality metrics";ForgePage.INTELLIGENCE->"Explore dataset profile and provenance";ForgePage.EXPORTS->"Create and track dataset exports";else->"Browse generated datasets"}) }
+        item {
+            Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(search, { search = it }, Modifier.fillMaxWidth(), label = { Text("Search datasets") }, singleLine = true)
+                OutlinedTextField(domainFilter, { domainFilter = it }, Modifier.fillMaxWidth(), label = { Text("Filter by domain") }, singleLine = true)
+            }
+        }
         if(loading)item{LinearProgressIndicator(Modifier.fillMaxWidth().padding(16.dp))}
-        if(datasets.isEmpty()&&!loading)item{ForgeEmpty("No datasets are available in this workspace yet.")}
-        items(datasets,key={it.id}){ds->
+        val filteredDatasets = datasets.filter { ds ->
+            (search.isBlank() || ds.name.contains(search, ignoreCase = true) || ds.domain.contains(search, ignoreCase = true) || ds.dataset_code.orEmpty().contains(search, ignoreCase = true)) &&
+            (domainFilter.isBlank() || ds.domain.contains(domainFilter, ignoreCase = true))
+        }
+        if(filteredDatasets.isEmpty()&&!loading)item{ForgeEmpty(if(datasets.isEmpty()) "No datasets are available in this workspace yet." else "No datasets match these filters.")}
+        items(filteredDatasets,key={it.id}){ds->
             Card(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=5.dp).clickable{selected=ds},colors=CardDefaults.cardColors(containerColor=Color(0xFFFFFEFB))){
                 Column(Modifier.padding(14.dp)){
                     Text(ds.name,fontWeight=FontWeight.SemiBold)
