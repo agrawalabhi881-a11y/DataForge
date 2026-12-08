@@ -39,6 +39,7 @@ private enum class ForgePage(val label: String, val group: String) {
     DISCOVERY("Data Discovery", "Workspace"),
     PIPELINES("Pipelines", "Workspace"),
     DATASETS("Datasets", "Data Management"),
+    DATASET_DETAIL("Dataset details", "Data Management"),
     QUALITY("Quality Reports", "Data Management"),
     INTELLIGENCE("Dataset Intelligence", "Data Management"),
     EXPORTS("Exports", "Data Management"),
@@ -62,9 +63,10 @@ fun WebParityScreen(repository: DataForgeRepository, user: User, onSignOut: susp
     val scope = rememberCoroutineScope()
     var globalError by remember { mutableStateOf<String?>(null) }
     var selectedProjectId by remember { mutableStateOf<Int?>(null) }
+    var selectedDatasetId by remember { mutableStateOf<Int?>(null) }
     // The website keeps the five primary workspace destinations in bottom navigation.
     // Its drawer is reserved for secondary management, reference, and system pages.
-    val groups = ForgePage.entries.groupBy { it.group }
+    val groups = ForgePage.entries.filter { it != ForgePage.DATASET_DETAIL && it != ForgePage.PROJECT_DETAIL }.groupBy { it.group }
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
@@ -104,7 +106,7 @@ fun WebParityScreen(repository: DataForgeRepository, user: User, onSignOut: susp
                                         ForgePage.CREATE -> Icons.Default.AddBox
                                         ForgePage.DISCOVERY -> Icons.Default.Search
                                         ForgePage.PIPELINES -> Icons.Default.AccountTree
-                                        ForgePage.DATASETS -> Icons.Default.Storage
+                                        ForgePage.DATASETS, ForgePage.DATASET_DETAIL -> Icons.Default.Storage
                                         ForgePage.QUALITY -> Icons.Default.Verified
                                         ForgePage.INTELLIGENCE -> Icons.Default.Psychology
                                         ForgePage.EXPORTS -> Icons.Default.Download
@@ -189,7 +191,8 @@ fun WebParityScreen(repository: DataForgeRepository, user: User, onSignOut: susp
                     ForgePage.CREATE -> ForgeCreateDataset(repository, initialProjectId = selectedProjectId, onCreated = { page = ForgePage.PROJECT_DETAIL }, onError = { globalError = it })
                     ForgePage.PIPELINES -> ForgePipelines(repository, onError = { globalError = it })
                     ForgePage.DISCOVERY -> ForgeDiscovery(repository, onError = { globalError = it })
-                    ForgePage.DATASETS -> ForgeDatasets(repository, mode = page, onError = { globalError = it })
+                    ForgePage.DATASETS -> ForgeDatasets(repository, onOpenDataset = { selectedDatasetId = it.id; page = ForgePage.DATASET_DETAIL }, onError = { globalError = it })
+                    ForgePage.DATASET_DETAIL -> selectedDatasetId?.let { id -> ForgeDatasetDetail(repository, id, onBack = { page = ForgePage.DATASETS }, onError = { globalError = it }) } ?: ForgeDatasets(repository, onOpenDataset = { selectedDatasetId = it.id; page = ForgePage.DATASET_DETAIL }, onError = { globalError = it })
                     ForgePage.QUALITY -> ForgeQualityReports(repository, onError = { globalError = it })
                     ForgePage.INTELLIGENCE -> ForgeDatasetIntelligence(repository, onError = { globalError = it })
                     ForgePage.EXPORTS -> ForgeExports(repository, onError = { globalError = it })
@@ -939,63 +942,220 @@ private fun ForgeDiscovery(repository: DataForgeRepository, onError: (String) ->
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ForgeDatasets(repository: DataForgeRepository, mode: ForgePage, onError: (String)->Unit) {
-    val scope=rememberCoroutineScope()
+private fun ForgeDatasets(
+    repository: DataForgeRepository,
+    onOpenDataset: (Dataset) -> Unit,
+    onError: (String) -> Unit
+) {
     var datasets by remember { mutableStateOf<List<Dataset>>(emptyList()) }
-    var selected by remember { mutableStateOf<Dataset?>(null) }
+    var projects by remember { mutableStateOf<List<Project>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
-    var detail by remember { mutableStateOf("Loading…") }
-    var format by remember { mutableStateOf("csv") }
     var search by remember { mutableStateOf("") }
     var domainFilter by remember { mutableStateOf("") }
-    suspend fun load(){loading=true;try{datasets=repository.datasets()}catch(e:Exception){onError(e.message ?: "Dataset load failed")}finally{loading=false}}
-    LaunchedEffect(Unit){load()}
-    LazyColumn(contentPadding=PaddingValues(bottom=20.dp)){
-        item { ForgePageHeader(mode.label,when(mode){ForgePage.QUALITY->"Inspect dataset quality metrics";ForgePage.INTELLIGENCE->"Explore dataset profile and provenance";ForgePage.EXPORTS->"Create and track dataset exports";else->"Browse generated datasets"}) }
+    var statusFilter by remember { mutableStateOf("") }
+    var sourceFilter by remember { mutableStateOf("") }
+    var projectFilter by remember { mutableStateOf("") }
+    var reload by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(reload) {
+        loading = true
+        try {
+            val loadedDatasets = repository.datasets()
+            val loadedProjects = repository.projects()
+            datasets = loadedDatasets
+            projects = loadedProjects
+        } catch (e: Exception) {
+            onError(e.message ?: "Dataset load failed")
+        } finally { loading = false }
+    }
+
+    val projectNames = projects.associate { it.id.toString() to it.name }
+    val domains = datasets.map { it.domain }.distinct().sorted()
+    val statuses = datasets.map { it.quality_status }.distinct().sorted()
+    val sources = datasets.map { it.source_type }.distinct().sorted()
+    val filtered = datasets.filter { ds ->
+        val term = search.trim()
+        (term.isBlank() || listOf(ds.name, ds.domain, ds.dataset_code.orEmpty(), ds.quality_status, ds.source_type, projectNames[ds.project_id.toString()].orEmpty()).any { it.contains(term, true) }) &&
+        (domainFilter.isBlank() || ds.domain == domainFilter) &&
+        (statusFilter.isBlank() || ds.quality_status == statusFilter) &&
+        (sourceFilter.isBlank() || ds.source_type == sourceFilter) &&
+        (projectFilter.isBlank() || ds.project_id.toString() == projectFilter)
+    }
+    val hasFilters = search.isNotBlank() || domainFilter.isNotBlank() || statusFilter.isNotBlank() || sourceFilter.isNotBlank() || projectFilter.isNotBlank()
+
+    LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
+        item { ForgePageHeader("Datasets", "Browse, search and manage datasets stored in your DataForge workspace") }
         item {
-            Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(search, { search = it }, Modifier.fillMaxWidth(), label = { Text("Search datasets") }, singleLine = true)
-                OutlinedTextField(domainFilter, { domainFilter = it }, Modifier.fillMaxWidth(), label = { Text("Filter by domain") }, singleLine = true)
+            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFEFB)), border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE5E2DA))) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(search, { search = it }, Modifier.fillMaxWidth(), label = { Text("Search name, code, domain, project, status or source") }, leadingIcon = { Icon(Icons.Default.Search, null) }, singleLine = true)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ForgeDatasetFilter("Domain", domainFilter, listOf("" to "All domains") + domains.map { it to it.replace('_', ' ') }, { domainFilter = it }, Modifier.weight(1f))
+                        ForgeDatasetFilter("Quality status", statusFilter, listOf("" to "All statuses") + statuses.map { it to it.replace('_', ' ') }, { statusFilter = it }, Modifier.weight(1f))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ForgeDatasetFilter("Source type", sourceFilter, listOf("" to "All source types") + sources.map { it to it.replace('_', ' ') }, { sourceFilter = it }, Modifier.weight(1f))
+                        ForgeDatasetFilter("Project", projectFilter, listOf("" to "All projects") + projects.map { it.id.toString() to it.name }, { projectFilter = it }, Modifier.weight(1f))
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (loading) "Loading datasets…" else "${filtered.size} of ${datasets.size} datasets", color = forgeMuted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f))
+                        if (hasFilters) TextButton(onClick = { search = ""; domainFilter = ""; statusFilter = ""; sourceFilter = ""; projectFilter = "" }) { Text("Clear filters") }
+                        IconButton(onClick = { reload++ }) { Icon(Icons.Default.Refresh, "Refresh datasets") }
+                    }
+                }
             }
         }
-        if(loading)item{LinearProgressIndicator(Modifier.fillMaxWidth().padding(16.dp))}
-        val filteredDatasets = datasets.filter { ds ->
-            (search.isBlank() || ds.name.contains(search, ignoreCase = true) || ds.domain.contains(search, ignoreCase = true) || ds.dataset_code.orEmpty().contains(search, ignoreCase = true)) &&
-            (domainFilter.isBlank() || ds.domain.contains(domainFilter, ignoreCase = true))
+        if (loading) item { LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 18.dp)) }
+        if (!loading && filtered.isEmpty()) item {
+            ForgeEmpty(if (datasets.isEmpty()) "No datasets yet. Datasets created by completed requests will appear here." else "No matching datasets. Try another search or clear the filters.")
         }
-        if(filteredDatasets.isEmpty()&&!loading)item{ForgeEmpty(if(datasets.isEmpty()) "No datasets are available in this workspace yet." else "No datasets match these filters.")}
-        items(filteredDatasets,key={it.id}){ds->
-            Card(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=5.dp).clickable{selected=ds},colors=CardDefaults.cardColors(containerColor=Color(0xFFFFFEFB))){
-                Column(Modifier.padding(14.dp)){
-                    Text(ds.name,fontWeight=FontWeight.SemiBold)
-                    Text("${ds.domain} • ${ds.record_count} records",style=MaterialTheme.typography.bodySmall,color=forgeMuted)
-                    Text("${ds.source_type} • ${ds.file_format.uppercase()} • ${ds.quality_status}",style=MaterialTheme.typography.labelSmall,color=forgeMuted)
-                    Text("Tap to inspect details",style=MaterialTheme.typography.labelSmall,color=Color(0xFF527D22))
+        items(filtered, key = { it.id }) { ds ->
+            Card(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clickable { onOpenDataset(ds) },
+                colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFEFB)),
+                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE5E2DA)),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(ds.dataset_code ?: "Dataset #${ds.id}", color = forgeMuted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f))
+                        Surface(color = if (ds.quality_status == "validated") Color(0xFFE6F3D8) else Color(0xFFF0EEE8), shape = RoundedCornerShape(20.dp)) {
+                            Text(ds.quality_status.replace('_', ' '), Modifier.padding(horizontal = 9.dp, vertical = 4.dp), style = MaterialTheme.typography.labelSmall, color = forgeInk)
+                        }
+                    }
+                    Text(ds.name, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium, color = forgeInk)
+                    Text(ds.domain.replace('_', ' '), color = forgeMuted, style = MaterialTheme.typography.bodySmall)
+                    Text("Project: ${projectNames[ds.project_id.toString()] ?: "#${ds.project_id}"}", color = forgeMuted, style = MaterialTheme.typography.labelSmall)
+                    HorizontalDivider(color = Color(0xFFE7E5DF))
+                    Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                        Column { Text("Records", color = forgeMuted, style = MaterialTheme.typography.labelSmall); Text("%,d".format(ds.record_count), fontWeight = FontWeight.Medium) }
+                        Column { Text("Source type", color = forgeMuted, style = MaterialTheme.typography.labelSmall); Text(ds.source_type.replace('_', ' '), fontWeight = FontWeight.Medium) }
+                        Column { Text("Format", color = forgeMuted, style = MaterialTheme.typography.labelSmall); Text(ds.file_format.uppercase(), fontWeight = FontWeight.Medium) }
+                    }
+                    Text("View dataset details  →", color = Color(0xFF527D22), style = MaterialTheme.typography.labelMedium)
                 }
             }
         }
     }
-    selected?.let{ds->
-        LaunchedEffect(ds.id,mode){detail=try{
-            when(mode){
-                ForgePage.QUALITY->{val q=repository.quality(ds.id); "Completeness: ${q.completeness_score ?: "Not reported"}\nValidity: ${q.validity_score ?: "Not reported"}\nUniqueness: ${q.uniqueness_score ?: "Not reported"}\nConsistency: ${q.consistency_score ?: "Not reported"}\nWarnings: ${q.warnings.size}"}
-                ForgePage.INTELLIGENCE->{val p=repository.profile(ds.id);val l=repository.lineage(ds.id); "Dataset profile\n${p.entries.joinToString("\n"){it.key+": "+it.value}}\n\nProvenance records: ${l.size}"}
-                ForgePage.EXPORTS->{val ex=repository.exports(ds.id);if(ex.isEmpty())"No exports created for this dataset." else ex.joinToString("\n\n"){ "Export #${it.id} • ${it.file_format.uppercase()}\nStatus: ${it.status}\n${it.error_message ?: ""}" }}
-                else->{val full=repository.dataset(ds.id);val q=repository.quality(ds.id);val l=repository.lineage(ds.id); "Dataset #${full.id}\nDomain: ${full.domain}\nType: ${full.dataset_type}\nRecords: ${full.record_count}\nFormat: ${full.file_format}\nStage: ${full.stage}\nSource: ${full.source_type}\nQuality status: ${full.quality_status}\nSchema: ${full.schema_version}\nCreated: ${full.created_at}\n\nQuality metrics\nCompleteness: ${q.completeness_score ?: "Not reported"}\nValidity: ${q.validity_score ?: "Not reported"}\nUniqueness: ${q.uniqueness_score ?: "Not reported"}\nConsistency: ${q.consistency_score ?: "Not reported"}\n\nLineage records: ${l.size}\nFeatures: ${full.features.joinToString()}"}
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ForgeDatasetFilter(
+    label: String,
+    selected: String,
+    options: List<Pair<String, String>>,
+    onSelected: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var expanded by remember { mutableStateOf(false) }
+    ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = !expanded }, modifier = modifier) {
+        OutlinedTextField(
+            value = options.firstOrNull { it.first == selected }?.second ?: label,
+            onValueChange = {},
+            readOnly = true,
+            singleLine = true,
+            label = { Text(label, maxLines = 1) },
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
+            modifier = Modifier.fillMaxWidth().menuAnchor()
+        )
+        ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            options.forEach { (value, title) ->
+                DropdownMenuItem(text = { Text(title) }, onClick = { onSelected(value); expanded = false })
             }
-        }catch(e:Exception){"Backend returned an error: "+(e.message ?: "unknown error")}}
-        AlertDialog(onDismissRequest={selected=null},title={Text(ds.name)},text={
-            Column {
-                Text(detail,style=MaterialTheme.typography.bodySmall)
-                if(mode==ForgePage.EXPORTS||mode==ForgePage.DATASETS){
-                    Spacer(Modifier.height(12.dp));Text("Export format",fontWeight=FontWeight.SemiBold)
-                    listOf("csv","json","jsonl","parquet","xlsx").forEach{f->Row(verticalAlignment=Alignment.CenterVertically){RadioButton(format==f,{format=f});Text(f.uppercase())}}
+        }
+    }
+}
+
+@Composable
+private fun ForgeDatasetDetail(
+    repository: DataForgeRepository,
+    datasetId: Int,
+    onBack: () -> Unit,
+    onError: (String) -> Unit
+) {
+    var dataset by remember { mutableStateOf<Dataset?>(null) }
+    var lineage by remember { mutableStateOf<List<Lineage>>(emptyList()) }
+    var exports by remember { mutableStateOf<List<DataExport>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    var reload by remember { mutableIntStateOf(0) }
+    LaunchedEffect(datasetId, reload) {
+        loading = true
+        try {
+            dataset = repository.dataset(datasetId)
+            lineage = repository.lineage(datasetId)
+            exports = repository.exports(datasetId)
+        } catch (e: Exception) { onError(e.message ?: "Unable to load dataset details") }
+        finally { loading = false }
+    }
+    LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
+        item {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null); Text("Back to datasets") }
+                Spacer(Modifier.weight(1f))
+                IconButton(onClick = { reload++ }) { Icon(Icons.Default.Refresh, "Refresh dataset") }
+            }
+        }
+        if (loading) item { LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 18.dp)) }
+        dataset?.let { ds ->
+            item { ForgePageHeader(ds.name, "${ds.dataset_code ?: "Dataset #${ds.id}"} · ${ds.domain.replace('_', ' ')}") }
+            item {
+                Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFEFB)), border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE5E2DA))) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("Dataset metadata", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)
+                        ForgeDatasetDetailRow("Record count", "%,d".format(ds.record_count))
+                        ForgeDatasetDetailRow("Domain", ds.domain)
+                        ForgeDatasetDetailRow("Dataset type", ds.dataset_type)
+                        ForgeDatasetDetailRow("Source type", ds.source_type.replace('_', ' '))
+                        ForgeDatasetDetailRow("Quality status", ds.quality_status)
+                        ForgeDatasetDetailRow("Pipeline stage", ds.stage)
+                        ForgeDatasetDetailRow("File format", ds.file_format.uppercase())
+                        ForgeDatasetDetailRow("Project ID", ds.project_id.toString())
+                        ForgeDatasetDetailRow("Request ID", ds.request_id?.toString() ?: "—")
+                        ForgeDatasetDetailRow("Schema version", ds.schema_version)
+                        ForgeDatasetDetailRow("Created", ds.created_at)
+                        ForgeDatasetDetailRow("Storage location", ds.storage_uri ?: "—")
+                        HorizontalDivider(color = Color(0xFFE7E5DF))
+                        Text("Features", fontWeight = FontWeight.Medium)
+                        Text(ds.features.joinToString().ifBlank { "No feature metadata recorded." }, color = forgeMuted, style = MaterialTheme.typography.bodySmall)
+                    }
                 }
             }
-        },confirmButton={
-            if(mode==ForgePage.EXPORTS||mode==ForgePage.DATASETS) TextButton(onClick={scope.launch{try{val ex=repository.createExport(ds.id,format);detail="Export #${ex.id} created. Status: ${ex.status}";onError(detail)}catch(e:Exception){onError(e.message ?: "Export creation failed")}}}){Text("Create export")}
-        },dismissButton={TextButton(onClick={selected=null}){Text("Close")}})
+        }
+        item { ForgeSectionTitle("Data provenance and lineage · ${lineage.size}") }
+        if (!loading && lineage.isEmpty()) item { ForgeEmpty("No lineage records are available for this dataset.") }
+        items(lineage, key = { it.id }) { item ->
+            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFEFB)), border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE5E2DA))) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("${item.source_type.replace('_', ' ')} data · Lineage #${item.id}", fontWeight = FontWeight.SemiBold)
+                    ForgeDatasetDetailRow("Record partition", item.record_ref ?: "—")
+                    ForgeDatasetDetailRow("Generation method", item.generation_method ?: "—")
+                    ForgeDatasetDetailRow("Original source ID", item.original_source_id?.toString() ?: "—")
+                    ForgeDatasetDetailRow("Recorded", item.created_at)
+                    Text("Transformations: ${item.transformation_history.joinToString(" → ").ifBlank { "None recorded" }}", color = forgeMuted, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+        item { ForgeSectionTitle("Export history · ${exports.size}") }
+        if (!loading && exports.isEmpty()) item { ForgeEmpty("No export records exist for this dataset.") }
+        items(exports, key = { "detail-export-${it.id}" }) { ex ->
+            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFEFB))) {
+                Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) { Text("${ex.file_format.uppercase()} · Export #${ex.id}", fontWeight = FontWeight.Medium); Text(ex.export_location ?: "No file location recorded.", color = forgeMuted, style = MaterialTheme.typography.bodySmall) }
+                    Text(ex.status.replace('_', ' '), color = forgeMuted, style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ForgeDatasetDetailRow(label: String, value: String) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+        Text(label, Modifier.weight(0.42f), color = forgeMuted, style = MaterialTheme.typography.bodySmall)
+        Text(value, Modifier.weight(0.58f), color = forgeInk, style = MaterialTheme.typography.bodySmall)
     }
 }
 
@@ -1098,6 +1258,7 @@ private fun ForgeQualityReports(repository: DataForgeRepository, onError: (Strin
     var datasets by remember { mutableStateOf<List<Dataset>>(emptyList()) }
     var reports by remember { mutableStateOf<Map<Int, QualityReport?>>(emptyMap()) }
     var reportErrors by remember { mutableStateOf<Map<Int, String>>(emptyMap()) }
+    var expandedReportId by remember { mutableStateOf<Int?>(null) }
     var loading by remember { mutableStateOf(true) }
     var reload by remember { mutableIntStateOf(0) }
     LaunchedEffect(reload) {
@@ -1118,16 +1279,31 @@ private fun ForgeQualityReports(repository: DataForgeRepository, onError: (Strin
         items(datasets, key = { it.id }) { ds ->
             val report = reports[ds.id]
             val unavailable = reportErrors[ds.id]
+            val isDemo = report?.validation_results?.get("mock") == true
+            val expanded = expandedReportId == ds.id
             Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFEFB)), border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE5E2DA))) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) { Column(Modifier.weight(1f)) { Text(ds.name, fontWeight = FontWeight.SemiBold); Text("Dataset #" + ds.id + " · " + ds.quality_status, color = forgeMuted, style = MaterialTheme.typography.labelSmall) }; Text(if (report == null) "Unavailable" else "Report available", color = if (report == null) Color(0xFFB45A36) else Color(0xFF0F805C), style = MaterialTheme.typography.labelSmall) }
+                    Row(verticalAlignment = Alignment.CenterVertically) { Column(Modifier.weight(1f)) { Text(ds.name, fontWeight = FontWeight.SemiBold); Text("Dataset #" + ds.id + " · " + ds.quality_status, color = forgeMuted, style = MaterialTheme.typography.labelSmall) }; Text(if (report == null) "Unavailable" else if (isDemo) "Demo metrics" else "Report available", color = if (report == null) Color(0xFFB45A36) else Color(0xFF0F805C), style = MaterialTheme.typography.labelSmall) }
                     if (report != null) {
                         listOf("Completeness" to report.completeness_score, "Validity" to report.validity_score, "Uniqueness" to report.uniqueness_score, "Consistency" to report.consistency_score).forEach { metric ->
                             Row(verticalAlignment = Alignment.CenterVertically) { Text(metric.first, Modifier.width(110.dp), style = MaterialTheme.typography.bodySmall, color = forgeMuted); val score = metric.second; Text(if (score == null) "Not reported" else "" + (score * 100).toInt() + "%", style = MaterialTheme.typography.labelMedium) }
                             LinearProgressIndicator(progress = { (metric.second ?: 0.0).toFloat().coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().height(5.dp), color = Color(0xFF0F9D6B), trackColor = Color(0xFFECEAE3))
                         }
+                        if (isDemo) {
+                            Text("These values are marked as demo metrics by the backend and are not verified measurements of this dataset.", color = Color(0xFF9A5B20), style = MaterialTheme.typography.bodySmall)
+                        }
                         Text("Warnings: " + report.warnings.size, color = forgeMuted, style = MaterialTheme.typography.labelSmall)
-                        Text("Source: backend quality report", color = forgeMuted, style = MaterialTheme.typography.labelSmall)
+                        report.warnings.forEach { warning -> Text("• " + warning.toString(), color = forgeMuted, style = MaterialTheme.typography.bodySmall) }
+                        TextButton(onClick = { expandedReportId = if (expanded) null else ds.id }) { Text(if (expanded) "Hide report details" else "View report details") }
+                        if (expanded) {
+                            HorizontalDivider(color = Color(0xFFE7E5DF))
+                            Text("Report ID: ${report.id}", style = MaterialTheme.typography.bodySmall)
+                            Text("Generated: ${report.created_at}", style = MaterialTheme.typography.bodySmall)
+                            report.report_location?.let { Text("Report location: $it", style = MaterialTheme.typography.bodySmall) }
+                            report.validation_results.forEach { (key, value) ->
+                                Text(key.replace('_', ' ') + ": " + (value?.toString() ?: "—"), color = forgeMuted, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
                     } else Text(unavailable ?: "No quality report has been generated for this dataset yet.", color = forgeMuted, style = MaterialTheme.typography.bodySmall)
                 }
             }
@@ -1167,7 +1343,7 @@ private fun ForgeDatasetIntelligence(repository: DataForgeRepository, onError: (
                     Text("Choose two different datasets to compare their actual stored records.", color = forgeMuted, style = MaterialTheme.typography.bodySmall)
                     datasets.forEach { ds -> Row(verticalAlignment = Alignment.CenterVertically) { RadioButton(leftId == ds.id, { leftId = ds.id; comparison = null }); Text("A · " + ds.name) } }
                     datasets.forEach { ds -> Row(verticalAlignment = Alignment.CenterVertically) { RadioButton(rightId == ds.id, { rightId = ds.id; comparison = null }); Text("B · " + ds.name) } }
-                    Button(enabled = leftId != null && rightId != null && leftId != rightId && !busy, onClick = { busy = true; comparison = null; kotlinx.coroutines.MainScope().launch { try { comparison = repository.compare(leftId!!, rightId!!) } catch (e: Exception) { onError(e.message ?: "Comparison failed") } finally { busy = false } } }, colors = ButtonDefaults.buttonColors(containerColor = forgeInk)) { Text("Compare datasets", color = Color.White) }
+                    Button(enabled = leftId != null && rightId != null && leftId != rightId && !busy, onClick = { busy = true; comparison = null; scope.launch { try { comparison = repository.compare(leftId!!, rightId!!) } catch (e: Exception) { onError(e.message ?: "Comparison failed") } finally { busy = false } } }, colors = ButtonDefaults.buttonColors(containerColor = forgeInk)) { Text("Compare datasets", color = Color.White) }
                     comparison?.let { result -> result.forEach { (key, value) -> Column { Text(key.replace('_', ' '), fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodySmall); Text(value?.toString() ?: "—", color = forgeMuted, style = MaterialTheme.typography.bodySmall) } } }
                 }
             }
