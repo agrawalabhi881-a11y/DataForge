@@ -186,7 +186,7 @@ fun WebParityScreen(repository: DataForgeRepository, user: User, onSignOut: susp
                     ForgePage.DASHBOARD -> ForgeDashboard(repository, user, onError = { globalError = it })
                     ForgePage.PROJECTS -> ForgeProjects(repository, onOpenProject = { selectedProjectId = it.id; page = ForgePage.PROJECT_DETAIL }, onError = { globalError = it })
                     ForgePage.PROJECT_DETAIL -> selectedProjectId?.let { id ->
-                        ForgeProjectDetails(repository, id, onBack = { page = ForgePage.PROJECTS }, onCreateDataset = { selectedProjectId = id; page = ForgePage.CREATE }, onError = { globalError = it })
+                        ForgeProjectDetails(repository, id, onBack = { page = ForgePage.PROJECTS }, onCreateDataset = { selectedProjectId = id; page = ForgePage.CREATE }, onOpenDataset = { selectedDatasetId = it.id; page = ForgePage.DATASET_DETAIL }, onError = { globalError = it })
                     } ?: ForgeProjects(repository, onOpenProject = { selectedProjectId = it.id; page = ForgePage.PROJECT_DETAIL }, onError = { globalError = it })
                     ForgePage.CREATE -> ForgeCreateDataset(repository, initialProjectId = selectedProjectId, onCreated = { page = ForgePage.PROJECT_DETAIL }, onError = { globalError = it })
                     ForgePage.PIPELINES -> ForgePipelines(repository, onError = { globalError = it })
@@ -537,12 +537,11 @@ private fun ForgeProjects(
                     HorizontalDivider(color = Color(0xFFE7E5DF))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Created " + p.created_at.take(10), color = forgeMuted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f))
-                        TextButton(onClick = { confirmDelete = p }, enabled = deleting == null) {
-                            Icon(Icons.Default.DeleteOutline, null, tint = Color(0xFFB5473C)); Text("Delete", color = Color(0xFFB5473C))
+                        IconButton(onClick = { confirmDelete = p }, enabled = deleting == null) {
+                            Icon(Icons.Default.DeleteOutline, contentDescription = "Delete project", tint = Color(0xFFB5473C))
                         }
-                        Button(onClick = { onOpenProject(p) }, colors = ButtonDefaults.buttonColors(containerColor = forgeInk), shape = RoundedCornerShape(8.dp)) {
-                            Text("Open project", color = Color.White)
-                            Spacer(Modifier.width(4.dp)); Icon(Icons.Default.ArrowForward, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                        Box(Modifier.size(38.dp).background(forgeLime, RoundedCornerShape(50)), contentAlignment = Alignment.Center) {
+                            IconButton(onClick = { onOpenProject(p) }) { Icon(Icons.Default.ArrowForward, contentDescription = "Open project", tint = forgeInk) }
                         }
                     }
                 }
@@ -582,6 +581,7 @@ private fun ForgeProjectDetails(
     projectId: Int,
     onBack: () -> Unit,
     onCreateDataset: () -> Unit,
+    onOpenDataset: (Dataset) -> Unit,
     onError: (String) -> Unit
 ) {
     var project by remember { mutableStateOf<Project?>(null) }
@@ -628,7 +628,7 @@ private fun ForgeProjectDetails(
             item { ForgeSectionTitle("Datasets · ${datasets.size}") }
             if (!loading && datasets.isEmpty()) item { ForgeEmpty("No datasets have been created in this project yet.") }
             items(datasets, key = { "pd-${it.id}" }) { ds ->
-                Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFEFB)), border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE5E2DA))) {
+                Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp).clickable { onOpenDataset(ds) }, colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFEFB)), border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE5E2DA))) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) { Text(ds.name, Modifier.weight(1f), fontWeight = FontWeight.SemiBold); Text(ds.quality_status, color = forgeMuted, style = MaterialTheme.typography.labelSmall) }
                         Text("${ds.dataset_code ?: "Dataset #${ds.id}"} · ${ds.domain} · ${ds.record_count.toString().reversed().chunked(3).joinToString(",").reversed()} records", color = forgeMuted, style = MaterialTheme.typography.bodySmall)
