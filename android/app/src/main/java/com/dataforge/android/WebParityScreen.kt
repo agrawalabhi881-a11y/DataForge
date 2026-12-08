@@ -22,6 +22,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import android.content.Intent
 import android.net.Uri
+import android.content.ContentValues
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import java.io.File
+import java.io.FileOutputStream
 import com.dataforge.android.data.*
 import kotlinx.coroutines.launch
 
@@ -184,7 +190,7 @@ fun WebParityScreen(repository: DataForgeRepository, user: User, onSignOut: susp
                     ForgePage.DATASETS -> ForgeDatasets(repository, mode = page, onError = { globalError = it })
                     ForgePage.QUALITY -> ForgeQualityReports(repository, onError = { globalError = it })
                     ForgePage.INTELLIGENCE -> ForgeDatasetIntelligence(repository, onError = { globalError = it })
-                    ForgePage.EXPORTS -> ForgeDatasets(repository, mode = page, onError = { globalError = it })
+                    ForgePage.EXPORTS -> ForgeExports(repository, onError = { globalError = it })
                     ForgePage.DICTIONARY -> ForgeInfoPage("Data Dictionary", "Dataset field definitions and schema reference", "Schema details are available from each dataset's API-backed record. Select Datasets to inspect a dataset's registered features.")
                     ForgePage.ABOUT -> ForgeInfoPage("About DataForge", "AI-powered data collection and intelligent data generation", "Discover sources, validate real records, identify data gaps, and generate only the missing data with provenance tracking.")
                     ForgePage.FEEDBACK -> ForgeInfoPage("Feedback", "Help improve DataForge", "Feedback submission is not exposed by the connected backend API yet.")
@@ -739,6 +745,57 @@ private fun ForgePipelines(repository: DataForgeRepository, onError: (String) ->
                             Surface(color = when (stage.status?.lowercase()) { "completed", "success", "passed" -> Color(0xFFE6F3D8); "failed", "error" -> Color(0xFFFFE7E2); "processing", "running" -> Color(0xFFE8F0FE); else -> Color(0xFFF0EEE8) }, shape = RoundedCornerShape(16.dp)) { Text((index + 1).toString(), Modifier.padding(horizontal = 9.dp, vertical = 4.dp), color = forgeInk) }
                             Spacer(Modifier.width(10.dp))
                             Column(Modifier.weight(1f)) { Text((stage.stage ?: stage.name ?: "Stage " + (index + 1)).replace('_', ' '), fontWeight = FontWeight.Medium); Text(stage.status ?: "Status unavailable", color = forgeMuted, style = MaterialTheme.typography.labelSmall); stage.message?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodySmall) } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ForgeExports(repository: DataForgeRepository, onError: (String) -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var rows by remember { mutableStateOf<List<Pair<Dataset, List<DataExport>>>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    var busy by remember { mutableStateOf<Int?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var reload by remember { mutableIntStateOf(0) }
+    LaunchedEffect(reload) {
+        loading = true; error = null
+        try { val ds = repository.datasets(); rows = ds.map { it to repository.exports(it.id) } }
+        catch (e: Exception) { error = e.message ?: "Unable to load exports" }
+        finally { loading = false }
+    }
+    LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
+        item { ForgePageHeader("Exports", "Create and review export records for validated datasets") }
+        item { Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp), horizontalArrangement = Arrangement.End) { TextButton(onClick = { reload++ }) { Icon(Icons.Default.Refresh, null); Text("Refresh") } } }
+        error?.let { item { Text(it, Modifier.padding(horizontal = 18.dp), color = Color(0xFFB42318), style = MaterialTheme.typography.bodySmall) } }
+        if (loading) item { LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 18.dp)) }
+        if (!loading && rows.isEmpty()) item { ForgeEmpty("No datasets available. Create a dataset before requesting an export.") }
+        items(rows, key = { it.first.id }) { (dataset, exports) ->
+            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFEFB)), border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE5E2DA))) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(dataset.name, fontWeight = FontWeight.SemiBold)
+                    Text((dataset.dataset_code ?: "Dataset #" + dataset.id) + " · " + dataset.quality_status, color = forgeMuted, style = MaterialTheme.typography.labelSmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) { listOf("csv", "json", "jsonl", "parquet", "xlsx").forEach { format -> FilterChip(selected = false, enabled = busy != dataset.id && dataset.quality_status == "validated", onClick = { scope.launch { busy = dataset.id; error = null; try { repository.createExport(dataset.id, format); reload++ } catch (e: Exception) { error = e.message ?: "Export creation failed" } finally { busy = null } } }, label = { Text(format.uppercase()) }) } }
+                    if (exports.isEmpty()) Text("No exports requested for this dataset.", color = forgeMuted, style = MaterialTheme.typography.bodySmall)
+                    exports.forEach { ex ->
+                        HorizontalDivider(color = Color(0xFFE7E5DF))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) { Text(ex.file_format.uppercase() + " · Export #" + ex.id, fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodySmall); Text(ex.status + (ex.error_message?.let { " · " + it } ?: ""), color = forgeMuted, style = MaterialTheme.typography.labelSmall) }
+                            if (ex.status == "completed") TextButton(enabled = busy != ex.id, onClick = { scope.launch { busy = ex.id; error = null; try {
+                                val body = repository.downloadExport(ex.id)
+                                val fileName = "dataforge-export-" + ex.id + "." + ex.file_format
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                    val values = ContentValues().apply { put(MediaStore.Downloads.DISPLAY_NAME, fileName); put(MediaStore.Downloads.MIME_TYPE, when (ex.file_format) { "json" -> "application/json"; "jsonl" -> "application/x-ndjson"; "parquet" -> "application/octet-stream"; "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"; else -> "text/csv" }); put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/DataForge"); put(MediaStore.Downloads.IS_PENDING, 1) }
+                                    val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: error("Could not create a Downloads file")
+                                    context.contentResolver.openOutputStream(uri).use { output -> if (output == null) error("Could not open Downloads file"); body.byteStream().use { input -> input.copyTo(output) } }
+                                    val done = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }; context.contentResolver.update(uri, done, null, null)
+                                } else { val dir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "DataForge"); dir.mkdirs(); FileOutputStream(File(dir, fileName)).use { output -> body.byteStream().use { input -> input.copyTo(output) } } }
+                                error = "Saved " + fileName + " to Downloads/DataForge"
+                            } catch (e: Exception) { error = e.message ?: "Download failed" } finally { busy = null } } }) { Text("Download") }
                         }
                     }
                 }
