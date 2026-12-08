@@ -48,7 +48,11 @@ fun WebParityScreen(repository: DataForgeRepository, user: User, onSignOut: susp
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     var globalError by remember { mutableStateOf<String?>(null) }
-    val groups = ForgePage.entries.groupBy { it.group }
+    // The website keeps the five primary workspace destinations in bottom navigation.
+    // Its drawer is reserved for secondary management, reference, and system pages.
+    val groups = ForgePage.entries
+        .filter { it.group in setOf("Data Management", "Reference", "System") }
+        .groupBy { it.group }
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
@@ -148,7 +152,7 @@ fun WebParityScreen(repository: DataForgeRepository, user: User, onSignOut: susp
                                 ForgePage.DISCOVERY -> Icons.Default.Search
                                 else -> Icons.Default.Storage
                             }, contentDescription = item.label) },
-                            label = { Text(item.label, maxLines = 1) },
+                            label = { Text(if (item == ForgePage.DISCOVERY) "Data" else item.label, maxLines = 1) },
                             colors = NavigationBarItemDefaults.colors(selectedIconColor = forgeInk,
                                 selectedTextColor = forgeInk, indicatorColor = forgeLime.copy(alpha = .65f))
                         )
@@ -290,6 +294,8 @@ private fun ForgeProjects(repository: DataForgeRepository, onError: (String) -> 
     var desc by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(true) }
     var confirmDelete by remember { mutableStateOf<Project?>(null) }
+    var selectedProject by remember { mutableStateOf<Project?>(null) }
+    var projectWorkspace by remember { mutableStateOf<String?>(null) }
     suspend fun load() { loading = true; try { projects = repository.projects() } catch(e: Exception) { onError(e.message ?: "Project load failed") }; loading = false }
     LaunchedEffect(Unit) { load() }
     LazyColumn(contentPadding = PaddingValues(bottom = 20.dp)) {
@@ -307,7 +313,7 @@ private fun ForgeProjects(repository: DataForgeRepository, onError: (String) -> 
         }
         if (loading) item { LinearProgressIndicator(Modifier.fillMaxWidth().padding(16.dp)) }
         items(projects, key = { it.id }) { p ->
-            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFEFB))) {
+            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp).clickable { selectedProject = p }, colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFEFB))) {
                 Column(Modifier.padding(14.dp)) {
                     Text(p.name, fontWeight = FontWeight.SemiBold)
                     Text(p.description ?: "No description", color = forgeMuted, style = MaterialTheme.typography.bodySmall)
@@ -319,6 +325,32 @@ private fun ForgeProjects(repository: DataForgeRepository, onError: (String) -> 
                 }
             }
         }
+    }
+    selectedProject?.let { p ->
+        LaunchedEffect(p.id) {
+            projectWorkspace = try {
+                val full = repository.projects().firstOrNull { it.id == p.id } ?: p
+                val projectRequests = repository.requests(projectId = p.id)
+                val projectDatasets = repository.datasets(projectId = p.id)
+                buildString {
+                    appendLine(full.name)
+                    appendLine(full.description ?: "No description")
+                    appendLine("Project #${full.id} • ${full.status}")
+                    appendLine()
+                    appendLine("Requests (${projectRequests.size})")
+                    projectRequests.forEach { appendLine("• Request #${it.id} — ${it.status} — ${it.record_count} records") }
+                    appendLine()
+                    appendLine("Datasets (${projectDatasets.size})")
+                    projectDatasets.forEach { appendLine("• ${it.name} — ${it.record_count} records — ${it.quality_status}") }
+                }
+            } catch (e: Exception) { "Could not load this workspace: ${e.message ?: "API error"}" }
+        }
+        AlertDialog(
+            onDismissRequest = { selectedProject = null; projectWorkspace = null },
+            title = { Text("Project workspace") },
+            text = { Text(projectWorkspace ?: "Loading project details…") },
+            confirmButton = { TextButton(onClick = { selectedProject = null; projectWorkspace = null }) { Text("Close") } }
+        )
     }
     confirmDelete?.let { p ->
         AlertDialog(onDismissRequest = { confirmDelete = null }, title = { Text("Delete project?") },
@@ -339,6 +371,8 @@ private fun ForgeRequests(repository: DataForgeRepository, createOnly: Boolean, 
     var count by remember { mutableStateOf("1000") }
     var format by remember { mutableStateOf("csv") }
     var loading by remember { mutableStateOf(true) }
+    var selectedStages by remember { mutableStateOf<Pair<Int, List<PipelineStage>>?>(null) }
+    var loadingStagesFor by remember { mutableStateOf<Int?>(null) }
     suspend fun load() { try { projects=repository.projects(); requests=repository.requests() } catch(e:Exception){onError(e.message ?: "Request load failed")} finally {loading=false} }
     LaunchedEffect(Unit) { load() }
     LazyColumn(contentPadding = PaddingValues(bottom = 20.dp)) {
@@ -369,11 +403,39 @@ private fun ForgeRequests(repository: DataForgeRepository, createOnly: Boolean, 
                     Row {
                         TextButton(enabled=req.status=="pending",onClick={scope.launch{try{repository.runRequest(req.id);load()}catch(e:Exception){onError(e.message ?: "Run failed")}}}){Text("Run pipeline")}
                         TextButton(enabled=req.status=="pending"||req.status=="processing",onClick={scope.launch{try{repository.cancelRequest(req.id);load()}catch(e:Exception){onError(e.message ?: "Cancel failed")}}}){Text("Cancel")}
-                        TextButton(onClick={scope.launch{try{val stages=repository.requestStages(req.id);onError("Pipeline stages: "+stages.joinToString { (it.name ?: it.stage ?: "Stage")+" — "+(it.status ?: "unknown") })}catch(e:Exception){onError(e.message ?: "Stage lookup failed")}}}){Text("Stages")}
+                        TextButton(enabled=loadingStagesFor != req.id,onClick={scope.launch{loadingStagesFor=req.id;try{selectedStages=req.id to repository.requestStages(req.id)}catch(e:Exception){onError(e.message ?: "Stage lookup failed")}finally{loadingStagesFor=null}}}){Text(if(loadingStagesFor==req.id) "Loading…" else "Stages")}
                     }
                 }
             }
         }
+    }
+    selectedStages?.let { (requestId, stages) ->
+        AlertDialog(
+            onDismissRequest = { selectedStages = null },
+            title = { Text("Pipeline stages · Request #$requestId") },
+            text = {
+                if (stages.isEmpty()) Text("The backend has not returned any pipeline stages for this request.")
+                else Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    stages.forEachIndexed { index, stage ->
+                        Row(verticalAlignment = Alignment.Top) {
+                            Surface(color = when(stage.status?.lowercase()) {
+                                "completed", "success", "passed" -> Color(0xFFE6F3D8)
+                                "failed", "error" -> Color(0xFFFFE7E2)
+                                "processing", "running" -> Color(0xFFE8F0FE)
+                                else -> Color(0xFFF0EEE8)
+                            }, shape = RoundedCornerShape(18.dp)) { Text("${index + 1}", Modifier.padding(horizontal = 9.dp, vertical = 4.dp), color = forgeInk) }
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(stage.name ?: stage.stage ?: "Stage ${index + 1}", fontWeight = FontWeight.SemiBold)
+                                Text((stage.status ?: "status unavailable").replace('_', ' '), color = forgeMuted, style = MaterialTheme.typography.bodySmall)
+                                stage.message?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { selectedStages = null }) { Text("Close") } }
+        )
     }
 }
 
@@ -413,13 +475,25 @@ private fun ForgeDatasets(repository: DataForgeRepository, mode: ForgePage, onEr
     var loading by remember { mutableStateOf(true) }
     var detail by remember { mutableStateOf("Loading…") }
     var format by remember { mutableStateOf("csv") }
+    var search by remember { mutableStateOf("") }
+    var domainFilter by remember { mutableStateOf("") }
     suspend fun load(){loading=true;try{datasets=repository.datasets()}catch(e:Exception){onError(e.message ?: "Dataset load failed")}finally{loading=false}}
     LaunchedEffect(Unit){load()}
     LazyColumn(contentPadding=PaddingValues(bottom=20.dp)){
         item { ForgePageHeader(mode.label,when(mode){ForgePage.QUALITY->"Inspect dataset quality metrics";ForgePage.INTELLIGENCE->"Explore dataset profile and provenance";ForgePage.EXPORTS->"Create and track dataset exports";else->"Browse generated datasets"}) }
+        item {
+            Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(search, { search = it }, Modifier.fillMaxWidth(), label = { Text("Search datasets") }, singleLine = true)
+                OutlinedTextField(domainFilter, { domainFilter = it }, Modifier.fillMaxWidth(), label = { Text("Filter by domain") }, singleLine = true)
+            }
+        }
         if(loading)item{LinearProgressIndicator(Modifier.fillMaxWidth().padding(16.dp))}
-        if(datasets.isEmpty()&&!loading)item{ForgeEmpty("No datasets are available in this workspace yet.")}
-        items(datasets,key={it.id}){ds->
+        val filteredDatasets = datasets.filter { ds ->
+            (search.isBlank() || ds.name.contains(search, ignoreCase = true) || ds.domain.contains(search, ignoreCase = true) || ds.dataset_code.orEmpty().contains(search, ignoreCase = true)) &&
+            (domainFilter.isBlank() || ds.domain.contains(domainFilter, ignoreCase = true))
+        }
+        if(filteredDatasets.isEmpty()&&!loading)item{ForgeEmpty(if(datasets.isEmpty()) "No datasets are available in this workspace yet." else "No datasets match these filters.")}
+        items(filteredDatasets,key={it.id}){ds->
             Card(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=5.dp).clickable{selected=ds},colors=CardDefaults.cardColors(containerColor=Color(0xFFFFFEFB))){
                 Column(Modifier.padding(14.dp)){
                     Text(ds.name,fontWeight=FontWeight.SemiBold)
@@ -436,7 +510,7 @@ private fun ForgeDatasets(repository: DataForgeRepository, mode: ForgePage, onEr
                 ForgePage.QUALITY->{val q=repository.quality(ds.id); "Completeness: ${q.completeness_score ?: "Not reported"}\nValidity: ${q.validity_score ?: "Not reported"}\nUniqueness: ${q.uniqueness_score ?: "Not reported"}\nConsistency: ${q.consistency_score ?: "Not reported"}\nWarnings: ${q.warnings.size}"}
                 ForgePage.INTELLIGENCE->{val p=repository.profile(ds.id);val l=repository.lineage(ds.id); "Dataset profile\n${p.entries.joinToString("\n"){it.key+": "+it.value}}\n\nProvenance records: ${l.size}"}
                 ForgePage.EXPORTS->{val ex=repository.exports(ds.id);if(ex.isEmpty())"No exports created for this dataset." else ex.joinToString("\n\n"){ "Export #${it.id} • ${it.file_format.uppercase()}\nStatus: ${it.status}\n${it.error_message ?: ""}" }}
-                else->{val q=repository.quality(ds.id);val l=repository.lineage(ds.id); "Quality metrics\nCompleteness: ${q.completeness_score ?: "Not reported"}\nValidity: ${q.validity_score ?: "Not reported"}\nUniqueness: ${q.uniqueness_score ?: "Not reported"}\nConsistency: ${q.consistency_score ?: "Not reported"}\n\nLineage records: ${l.size}\nFeatures: ${ds.features.joinToString()}"}
+                else->{val full=repository.dataset(ds.id);val q=repository.quality(ds.id);val l=repository.lineage(ds.id); "Dataset #${full.id}\nDomain: ${full.domain}\nType: ${full.dataset_type}\nRecords: ${full.record_count}\nFormat: ${full.file_format}\nStage: ${full.stage}\nSource: ${full.source_type}\nQuality status: ${full.quality_status}\nSchema: ${full.schema_version}\nCreated: ${full.created_at}\n\nQuality metrics\nCompleteness: ${q.completeness_score ?: "Not reported"}\nValidity: ${q.validity_score ?: "Not reported"}\nUniqueness: ${q.uniqueness_score ?: "Not reported"}\nConsistency: ${q.consistency_score ?: "Not reported"}\n\nLineage records: ${l.size}\nFeatures: ${full.features.joinToString()}"}
             }
         }catch(e:Exception){"Backend returned an error: "+(e.message ?: "unknown error")}}
         AlertDialog(onDismissRequest={selected=null},title={Text(ds.name)},text={
